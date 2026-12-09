@@ -36,27 +36,27 @@ const BODIES = {
   vignette: [0.18, 2.2], corner_soft: 0.10, ca: 0, mtf_um: 7, bloom: 0.03, flash: false, fixed_exposure: null },
 };
 const STOCKS = {
- portra400: { name: 'Kodak Portra 400', short: 'Portra 400', edge: 'KODAK PORTRA 400', iso: 400, exposure_ev: 0.5, wb: [1, 1, 1],
+ portra400: { hlDesat: 0.3, name: 'Kodak Portra 400', short: 'Portra 400', edge: 'KODAK PORTRA 400', iso: 400, exposure_ev: 0.5, wb: [1, 1, 1],
   lo: [0.060, 0.055, 0.050], hi: [0.965, 0.955, 0.925], mid: [-0.05, 0, 0.08], k_lo: 0.62, k_hi: 0.42, sat: 0.93,
   hues: [[140, 45, -12, 0.80, 0], [250, 40, -14, 0.78, 0.01], [55, 30, 2, 1.00, 0.01], [25, 25, 4, 0.92, 0]],
   halation: [0.10, 0.004, [1, 0.40, 0.10]], adjacency: 0.12, grain: { um: 11, amp: 0.022, chroma: 0.35, coarse: 0.35 }, mono: null },
- ultramax400: { name: 'Kodak UltraMax 400', short: 'UltraMax 400', edge: 'KODAK 400 UL', iso: 400, exposure_ev: 0.3, wb: [1, 1, 0.96],
+ ultramax400: { hlDesat: 0.15, name: 'Kodak UltraMax 400', short: 'UltraMax 400', edge: 'KODAK 400 UL', iso: 400, exposure_ev: 0.3, wb: [1, 1, 0.96],
   lo: [0.065, 0.075, 0.060], hi: [0.975, 0.945, 0.860], mid: [-0.10, 0, 0.10], k_lo: 0.74, k_hi: 0.50, sat: 1.12,
   hues: [[140, 45, -16, 0.92, 0], [250, 40, -6, 0.92, 0], [60, 35, -3, 1.12, 0], [30, 25, 0, 1.12, 0]],
   halation: [0.14, 0.004, [1, 0.45, 0.12]], adjacency: 0.2, grain: { um: 16, amp: 0.032, chroma: 0.45, coarse: 0.45 }, mono: null },
- cinestill800t: { name: 'CineStill 800T', short: 'CineStill 800T', edge: 'CINESTILL 800T', iso: 800, exposure_ev: 0, wb: [0.80, 0.94, 1.20],
+ cinestill800t: { hlDesat: 0.25, name: 'CineStill 800T', short: 'CineStill 800T', edge: 'CINESTILL 800T', iso: 800, exposure_ev: 0, wb: [0.80, 0.94, 1.20],
   lo: [0.040, 0.062, 0.078], hi: [0.965, 0.950, 0.950], mid: [0.05, 0, -0.05], k_lo: 0.64, k_hi: 0.45, sat: 0.96,
   hues: [[140, 45, 18, 0.80, 0], [250, 40, -10, 0.95, 0], [55, 30, -4, 1.0, 0], [25, 25, -3, 1.08, 0]],
   halation: [0.85, 0.006, [1, 0.22, 0.04]], adjacency: 0.15, grain: { um: 18, amp: 0.036, chroma: 0.50, coarse: 0.45 }, mono: null },
- pro400h: { name: 'Fujifilm Pro 400H', short: 'Pro 400H', edge: 'FUJI 400H', iso: 400, exposure_ev: 1.0, wb: [0.98, 1, 1],
+ pro400h: { hlDesat: 0.35, name: 'Fujifilm Pro 400H', short: 'Pro 400H', edge: 'FUJI 400H', iso: 400, exposure_ev: 1.0, wb: [0.98, 1, 1],
   lo: [0.075, 0.088, 0.086], hi: [0.950, 0.962, 0.952], mid: [0.05, -0.05, 0], k_lo: 0.52, k_hi: 0.38, sat: 0.84,
   hues: [[140, 50, 16, 0.80, 0.01], [250, 40, -12, 0.72, 0.02], [55, 30, -2, 0.94, 0.015], [25, 25, -6, 0.88, 0]],
   halation: [0.06, 0.004, [1, 0.45, 0.15]], adjacency: 0.12, grain: { um: 10, amp: 0.020, chroma: 0.30, coarse: 0.30 }, mono: null },
- gold: { name: 'Kodak Gold (flash-scan tuned)', short: 'Gold', edge: 'KODAK GOLD 200', iso: 400, exposure_ev: 0.35, wb: [0.97, 1, 0.97],
+ gold: { hlDesat: 0.2, name: 'Kodak Gold (flash-scan tuned)', short: 'Gold', edge: 'KODAK GOLD 200', iso: 400, exposure_ev: 0.35, wb: [0.97, 1, 0.97],
   lo: [0.012, 0.012, 0.008], hi: [0.885, 0.900, 0.860], mid: [0.03, -0.06, 0.06], k_lo: 0.85, k_hi: 0.50, sat: 1.05,
   hues: [[95, 30, 0, 1.12, 0], [55, 35, 6, 0.86, 0], [180, 40, 0, 0.92, 0]],
   halation: [0.08, 0.004, [1, 0.45, 0.12]], adjacency: 0.2, grain: { um: 14, amp: 0.028, chroma: 0.40, coarse: 0.40 }, mono: null },
- hp5: { name: 'Ilford HP5 Plus', short: 'HP5 Plus', edge: 'ILFORD HP5 PLUS', iso: 400, exposure_ev: 0, wb: [1, 1, 1],
+ hp5: { hlDesat: 0, name: 'Ilford HP5 Plus', short: 'HP5 Plus', edge: 'ILFORD HP5 PLUS', iso: 400, exposure_ev: 0, wb: [1, 1, 1],
   lo: [0.045, 0.045, 0.045], hi: [0.955, 0.955, 0.955], mid: [0, 0, 0], k_lo: 0.78, k_hi: 0.55, sat: 0, hues: [],
   halation: [0.05, 0.004, [1, 1, 1]], adjacency: 0.25, grain: { um: 20, amp: 0.050, chroma: 0, coarse: 0.50 }, mono: [0.30, 0.56, 0.14] },
 };
@@ -65,8 +65,8 @@ const STOCKS = {
 // Noritsu = neutral black point, flatter, more shadow detail, softer colour.
 const SCANNERS = {
  lab: { name: 'As calibrated' },
- frontier: { name: 'Frontier', contrast: 0.28, black: 0.014, sat: 1.10, warm: [1.018, 1.0, 0.972] },
- noritsu: { name: 'Noritsu', contrast: -0.16, black: -0.010, sat: 0.95, warm: [1.0, 1.0, 1.005] },
+ frontier: { name: 'Frontier', sharpen: 0.55, contrast: 0.28, black: 0.014, sat: 1.10, warm: [1.018, 1.0, 0.972] },
+ noritsu: { name: 'Noritsu', sharpen: 0.25, contrast: -0.16, black: -0.010, sat: 0.95, warm: [1.0, 1.0, 1.005] },
 };
 const LR = 0.2126, LG = 0.7152, LB = 0.0722;
 
@@ -254,7 +254,12 @@ function develop(rgba, w, h, bodyKey, stockKey, opts) {
       r = M1i[0][0] * a1 + M1i[0][1] * a2 + M1i[0][2] * a3; g = M1i[1][0] * a1 + M1i[1][1] * a2 + M1i[1][2] * a3; b = M1i[2][0] * a1 + M1i[2][1] * a2 + M1i[2][2] * a3;
       r = r < 0 ? 0 : r; g = g < 0 ? 0 : g; b = b < 0 ? 0 : b;
     }
-    R[i] = l2s(r); G[i] = l2s(g); B[i] = l2s(b);
+    r = l2s(r); g = l2s(g); b = l2s(b);
+    if (cam.hlDesat) { // dye density saturates: highlights lose chroma on the shoulder
+      const Yd = r * LR + g * LG + b * LB; let t = (Yd - 0.65) / 0.35; t = t < 0 ? 0 : t > 1 ? 1 : t; const k = 1 - cam.hlDesat * t * t * (3 - 2 * t);
+      r = Yd + (r - Yd) * k; g = Yd + (g - Yd) * k; b = Yd + (b - Yd) * k;
+    }
+    R[i] = r; G[i] = g; B[i] = b;
   }
   // 8. grain sized to the 35mm frame
   const gr = Object.assign({}, cam.grain, { amp: cam.grain.amp * (1 + 0.4 * Math.max(0, -push)) }), rnd = rng(o.seed || 1), sig = Math.max(0.5, gr.um * pxum * 0.5);
@@ -277,6 +282,11 @@ function develop(rgba, w, h, bodyKey, stockKey, opts) {
       const sc = (v) => { v = (v - scan.black) * k; const c = v < 0 ? 0 : v > 1 ? 1 : v, s = c * c * (3 - 2 * c); return v + scan.contrast * (s - c); };
       R[i] = sc(r); G[i] = sc(g); B[i] = sc(b);
     }
+  }
+  if (scan.sharpen) { // lab scanners sharpen: unsharp mask on luminance, radius ~0.06% of the long edge
+    const Y = new Float32Array(N); for (let i = 0; i < N; i++) Y[i] = R[i] * LR + G[i] * LG + B[i] * LB;
+    const bl = blur(Y, w, h, Math.max(0.8, big * 0.0006));
+    for (let i = 0; i < N; i++) { const d = scan.sharpen * (Y[i] - bl[i]); R[i] += d; G[i] += d; B[i] += d; }
   }
   const out = new Uint8ClampedArray(N * 4);
   for (let i = 0; i < N; i++) { out[i * 4] = R[i] * 255; out[i * 4 + 1] = G[i] * 255; out[i * 4 + 2] = B[i] * 255; out[i * 4 + 3] = 255; }
