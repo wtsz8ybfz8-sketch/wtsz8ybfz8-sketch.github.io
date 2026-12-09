@@ -98,7 +98,7 @@ body[data-step=dev] #status::before{content:"";display:inline-block;width:8px;he
   <p>Choose a camera, load a film it takes, pick how the lab scans it. It all happens on this phone. Nothing is uploaded.</p>
   <label class="drop"><input id="pick" type="file" accept="image/*" multiple>
     <b>Choose photos</b><span>One or a whole batch</span></label>
-  <div class="looks"><span>12 cameras</span><span>6 films</span><span>3 lab scans</span><span>4 borders</span></div>
+  <div class="looks"><span>12 cameras</span><span>10 films</span><span>3 lab scans</span><span>4 borders</span></div>
 </section>
 
 <section class="lab">
@@ -109,6 +109,10 @@ body[data-step=dev] #status::before{content:"";display:inline-block;width:8px;he
   <div id="stocks" class="stocks"></div>
   <h3>Exposure</h3><div id="push" class="seg"></div>
   <h3>Lab scan</h3><div id="scan" class="seg"></div>
+  <h3>Flash <small>fires on-camera flash, with falloff</small></h3><div id="flash" class="seg"></div>
+  <h3>Date stamp</h3><div id="date" class="seg"></div>
+  <h3>Dust and scratches</h3><div id="dust" class="seg"></div>
+  <h3>Light leak</h3><div id="leak" class="seg"></div>
   <h3>Shape <small>Original keeps your photo's own shape</small></h3><div id="frame" class="seg"></div>
   <h3>Border</h3><div id="border" class="seg"></div>
 </section>

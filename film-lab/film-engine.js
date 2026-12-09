@@ -26,13 +26,13 @@ const BODIES = {
  k1000: { name: 'Pentax K1000', kind: '35mm SLR, 50mm', frame_mm: 36, aspect: 1.5, stock: 'gold', stocks: null,
   vignette: [0.20, 2.3], corner_soft: 0.18, ca: 0, mtf_um: 10, bloom: 0.04, flash: false, fixed_exposure: null },
  rollei: { name: 'Rolleiflex 2.8F', kind: '120 TLR, 6x6', frame_mm: 56, aspect: 1, stock: 'pro400h',
-  stocks: ['portra400', 'pro400h', 'cinestill800t', 'gold', 'hp5'],
+  stocks: ['portra400', 'pro400h', 'cinestill800t', 'gold', 'hp5', 'ektar100', 'superia400', 'portra800', 'trix400'],
   vignette: [0.22, 2.2], corner_soft: 0.20, ca: 0, mtf_um: 8, bloom: 0.04, flash: false, fixed_exposure: null },
  canon_ae1p: { name: 'Canon Sure Shot', kind: '35mm point-and-shoot, flash', frame_mm: 36, aspect: 1.5, stock: 'gold', stocks: null,
   vignette: [0.40, 2.0], corner_soft: 0.45, ca: 0.0008, mtf_um: 15, bloom: 0.06, flash: 'always', ambient_drop: 1.4, fixed_exposure: null },
  // new in v2, not yet calibrated to scans: 6x6 frame (56 mm), so grain and halation are finer
  hasselblad: { name: 'Hasselblad 500C/M', kind: '120 medium format, 6x6', frame_mm: 56, aspect: 1, stock: 'portra400',
-  stocks: ['portra400', 'pro400h', 'cinestill800t', 'gold', 'hp5'],
+  stocks: ['portra400', 'pro400h', 'cinestill800t', 'gold', 'hp5', 'ektar100', 'superia400', 'portra800', 'trix400'],
   vignette: [0.18, 2.2], corner_soft: 0.10, ca: 0, mtf_um: 7, bloom: 0.03, flash: false, fixed_exposure: null },
 };
 const STOCKS = {
@@ -56,6 +56,21 @@ const STOCKS = {
   lo: [0.012, 0.012, 0.008], hi: [0.885, 0.900, 0.860], mid: [0.03, -0.06, 0.06], k_lo: 0.85, k_hi: 0.50, sat: 1.05,
   hues: [[95, 30, 0, 1.12, 0], [55, 35, 6, 0.86, 0], [180, 40, 0, 0.92, 0]],
   halation: [0.08, 0.004, [1, 0.45, 0.12]], adjacency: 0.2, grain: { um: 14, amp: 0.028, chroma: 0.40, coarse: 0.40 }, mono: null },
+ ektar100: { hlDesat: 0.10, name: 'Kodak Ektar 100', short: 'Ektar 100', edge: 'KODAK EKTAR 100', iso: 100, exposure_ev: 0.2, wb: [1.01, 1, 0.98],
+  lo: [0.050, 0.048, 0.046], hi: [0.975, 0.962, 0.940], mid: [-0.04, 0, 0.04], k_lo: 0.78, k_hi: 0.56, sat: 1.22,
+  hues: [[25, 25, 3, 1.10, 0], [140, 45, -6, 1.05, 0], [250, 40, -4, 1.10, 0]],
+  halation: [0.07, 0.004, [1, 0.40, 0.10]], adjacency: 0.18, grain: { um: 6, amp: 0.012, chroma: 0.30, coarse: 0.25 }, mono: null },
+ superia400: { hlDesat: 0.18, name: 'Fujifilm Superia 400', short: 'Superia 400', edge: 'FUJICOLOR 400', iso: 400, exposure_ev: 0.4, wb: [0.98, 1, 1.02],
+  lo: [0.062, 0.066, 0.070], hi: [0.962, 0.962, 0.948], mid: [0.02, -0.02, 0.0], k_lo: 0.66, k_hi: 0.46, sat: 1.06,
+  hues: [[140, 45, -8, 1.14, 0], [250, 40, -4, 1.05, 0], [55, 30, -2, 0.96, 0], [25, 25, -2, 0.94, 0]],
+  halation: [0.09, 0.004, [1, 0.40, 0.14]], adjacency: 0.16, grain: { um: 14, amp: 0.030, chroma: 0.42, coarse: 0.40 }, mono: null },
+ portra800: { hlDesat: 0.28, name: 'Kodak Portra 800', short: 'Portra 800', edge: 'KODAK PORTRA 800', iso: 800, exposure_ev: 0.4, wb: [1, 1, 1],
+  lo: [0.058, 0.054, 0.050], hi: [0.962, 0.952, 0.922], mid: [-0.04, 0, 0.07], k_lo: 0.64, k_hi: 0.43, sat: 0.95,
+  hues: [[140, 45, -12, 0.82, 0], [250, 40, -14, 0.80, 0.01], [55, 30, 2, 1.00, 0.01], [25, 25, 4, 0.92, 0]],
+  halation: [0.11, 0.004, [1, 0.40, 0.10]], adjacency: 0.12, grain: { um: 14, amp: 0.030, chroma: 0.38, coarse: 0.38 }, mono: null },
+ trix400: { hlDesat: 0, name: 'Kodak Tri-X 400', short: 'Tri-X 400', edge: 'KODAK TRI-X 400', iso: 400, exposure_ev: 0, wb: [1, 1, 1],
+  lo: [0.040, 0.040, 0.040], hi: [0.950, 0.950, 0.950], mid: [0, 0, 0], k_lo: 0.88, k_hi: 0.60, sat: 0, hues: [],
+  halation: [0.05, 0.004, [1, 1, 1]], adjacency: 0.28, grain: { um: 22, amp: 0.058, chroma: 0, coarse: 0.55 }, mono: [0.30, 0.55, 0.15] },
  hp5: { hlDesat: 0, name: 'Ilford HP5 Plus', short: 'HP5 Plus', edge: 'ILFORD HP5 PLUS', iso: 400, exposure_ev: 0, wb: [1, 1, 1],
   lo: [0.045, 0.045, 0.045], hi: [0.955, 0.955, 0.955], mid: [0, 0, 0], k_lo: 0.78, k_hi: 0.55, sat: 0, hues: [],
   halation: [0.05, 0.004, [1, 1, 1]], adjacency: 0.25, grain: { um: 20, amp: 0.050, chroma: 0, coarse: 0.50 }, mono: [0.30, 0.56, 0.14] },
@@ -141,7 +156,8 @@ function crc32(str) { let c, crc = 0xFFFFFFFF; for (let i = 0; i < str.length; i
    at this scale, opts.ox/oy: crop offset. Lens falloff is measured on the full frame, as filmcam does. */
 function develop(rgba, w, h, bodyKey, stockKey, opts) {
   const o = opts || {}, log = {}, body = BODIES[bodyKey], stock = STOCKS[stockKey || body.stock];
-  const cam = Object.assign({}, body, stock, { flash: body.flash, name: body.name + ' + ' + stock.name });
+  const fl = o.flash === 'on' ? 'always' : o.flash === 'off' ? false : body.flash;
+  const cam = Object.assign({ ambient_drop: 1.7 }, body, stock, { flash: fl, name: body.name + ' + ' + stock.name });
   const scan = SCANNERS[o.scanner || 'lab'], push = o.push || 0;
   const W = o.W || w, H = o.H || h, ox = o.ox || 0, oy = o.oy || 0, N = w * h;
   const big = Math.max(W, H), pxum = big / (cam.frame_mm * 1000);

@@ -3,7 +3,7 @@ const E = FilmEngine, BODIES = E.BODIES, STOCKS = E.STOCKS;
 const MAX_EDGE = 4032;            // iPhone 12MP width; Safari caps a canvas at 16.7MP
 const $ = (s) => document.querySelector(s);
 const pick = $('#pick'), status = $('#status'), results = $('#results');
-const st = { body: 'contax_t2', stock: 'portra400', scanner: 'lab', push: 0, border: 'none', frame: 'original' };
+const st = { body: 'contax_t2', stock: 'portra400', scanner: 'lab', push: 0, border: 'none', frame: 'original', flash: 'auto', date: 'off', dust: 'off', leak: 'off' };
 try { Object.assign(st, JSON.parse(localStorage.getItem('filmlab') || '{}')); } catch {}
 if (!BODIES[st.body]) st.body = 'contax_t2';
 if (!STOCKS[st.stock]) st.stock = BODIES[st.body].stock;
@@ -11,7 +11,7 @@ let files = [], meta = [], outputs = [], jid = 0;
 const worker = new Worker('worker.js'), jobs = new Map();
 worker.onmessage = (e) => { const j = jobs.get(e.data.id); jobs.delete(e.data.id); e.data.error ? j.no(new Error(e.data.error)) : j.ok(e.data); };
 const run = (fr, seed, stock) => new Promise((ok, no) => { const id = ++jid; jobs.set(id, { ok, no });
-  worker.postMessage({ id, pixels: fr.pixels, w: fr.w, h: fr.h, body: st.body, stock: stock || st.stock, opts: { ...fr.opts, seed, scanner: st.scanner, push: st.push } }, [fr.pixels.buffer]); });
+  worker.postMessage({ id, pixels: fr.pixels, w: fr.w, h: fr.h, body: st.body, stock: stock || st.stock, opts: { ...fr.opts, seed, scanner: st.scanner, push: st.push, flash: st.flash } }, [fr.pixels.buffer]); });
 const save = () => { try { localStorage.setItem('filmlab', JSON.stringify(st)); } catch {} };
 const okStock = (b, s) => !BODIES[b].stocks || BODIES[b].stocks.includes(s);
 
@@ -71,10 +71,33 @@ async function frameOf(i, edge) {
 }
 const blobOf = (c, q) => new Promise((ok) => c.toBlob(ok, 'image/jpeg', q));
 
+// ---- camera extras drawn on the developed frame: light leak, dust and scratches, date-back stamp
+function extras(c, n) {
+  const x = c.getContext('2d'), w = c.width, h = c.height, big = Math.max(w, h), rnd = mulberry(n * 977 + w);
+  if (st.leak === 'on') {
+    const left = rnd() < 0.5, g = x.createLinearGradient(left ? 0 : w, 0, left ? w * 0.38 : w * 0.62, h * 0.25);
+    g.addColorStop(0, 'rgba(255,92,28,.62)'); g.addColorStop(0.45, 'rgba(255,150,40,.22)'); g.addColorStop(1, 'rgba(255,170,60,0)');
+    x.save(); x.globalCompositeOperation = 'screen'; x.fillStyle = g; x.fillRect(0, 0, w, h); x.restore();
+  }
+  if (st.dust === 'on') {
+    x.save(); x.globalAlpha = 0.8; x.fillStyle = '#f3efe6';
+    for (let i = 0; i < 70; i++) { const r = big * (0.0003 + rnd() * rnd() * 0.0016); x.beginPath(); x.arc(rnd() * w, rnd() * h, r, 0, 6.283); x.fill(); }
+    x.strokeStyle = 'rgba(243,239,230,.55)'; x.lineWidth = Math.max(1, big * 0.0005);
+    for (let i = 0; i < 4; i++) { let px = rnd() * w, py = rnd() * h; x.beginPath(); x.moveTo(px, py);
+      for (let k = 0; k < 6; k++) { px += (rnd() - 0.5) * big * 0.012; py += (rnd() - 0.2) * big * 0.02; x.lineTo(px, py); } x.stroke(); }
+    x.restore();
+  }
+  if (st.date === 'on') { // orange date-back imprint, bottom right, as on compacts with a data back
+    const d = new Date(files[Math.min(n, files.length - 1)].lastModified), t = `'${String(d.getFullYear()).slice(2)}  ${d.getMonth() + 1}  ${d.getDate()}`;
+    const fs = Math.round(big * 0.032); x.save(); x.font = `700 ${fs}px "Courier New", monospace`; x.textAlign = 'right'; x.textBaseline = 'bottom';
+    x.shadowColor = 'rgba(255,110,20,.9)'; x.shadowBlur = fs * 0.5; x.fillStyle = 'rgba(255,128,36,.92)'; x.fillText(t, w - big * 0.04, h - big * 0.035); x.restore();
+  }
+}
 // ---- film borders: filed-out black carrier, full strip with perforations and edge print, or a white print border
 function bordered(r, kind, n) {
   const src = document.createElement('canvas'); src.width = r.w; src.height = r.h;
   src.getContext('2d').putImageData(new ImageData(r.pixels, r.w, r.h), 0, 0);
+  extras(src, n);
   if (kind === 'none') return src;
   const body = BODIES[st.body], stock = STOCKS[st.stock], port = r.h > r.w;
   const L = port ? r.h : r.w, S = port ? r.w : r.h;                 // film runs along the long edge
@@ -117,7 +140,7 @@ function mulberry(a) { return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t =
 function seg(id, items, key) {
   $(id).innerHTML = items.map(([v, l]) => `<button type="button" data-v="${v}" aria-pressed="${String(st[key]) === String(v)}">${l}</button>`).join('');
   $(id).onclick = (e) => { const b = e.target.closest('button'); if (!b) return;
-    st[key] = key === 'push' ? +b.dataset.v : b.dataset.v; save(); seg(id, items, key); preview(); if (key !== 'border') thumbs(); };
+    st[key] = key === 'push' ? +b.dataset.v : b.dataset.v; save(); seg(id, items, key); preview(); if (!['border', 'date', 'dust', 'leak'].includes(key)) thumbs(); };
 }
 function drawBodies() {
   $('#bodies').innerHTML = Object.entries(BODIES).map(([k, b]) => `<button type="button" class="body" data-k="${k}" aria-pressed="${k === st.body}"><b>${b.name}</b><small>${b.kind}</small></button>`).join('');
@@ -161,6 +184,10 @@ pick.addEventListener('change', async () => {
 });
 seg('#scan', [['lab', 'As calibrated'], ['frontier', 'Frontier'], ['noritsu', 'Noritsu']], 'scanner');
 seg('#push', [[-1, '−1'], [0, 'Box speed'], [1, '+1'], [2, '+2']], 'push');
+seg('#flash', [['auto', 'Camera default'], ['off', 'Off'], ['on', 'Flash on']], 'flash');
+seg('#date', [['off', 'Off'], ['on', 'On']], 'date');
+seg('#dust', [['off', 'Off'], ['on', 'On']], 'dust');
+seg('#leak', [['off', 'Off'], ['on', 'On']], 'leak');
 seg('#frame', [['original', 'Original'], ['camera', 'Camera format']], 'frame');
 seg('#border', [['none', 'None'], ['black', 'Black'], ['strip', 'Full strip'], ['white', 'White']], 'border');
 
