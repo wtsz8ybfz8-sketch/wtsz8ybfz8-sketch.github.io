@@ -3,7 +3,7 @@ const E = FilmEngine, BODIES = E.BODIES, STOCKS = E.STOCKS;
 const MAX_EDGE = 4032;            // iPhone 12MP width; Safari caps a canvas at 16.7MP
 const $ = (s) => document.querySelector(s);
 const pick = $('#pick'), status = $('#status'), results = $('#results');
-const st = { body: 'contax_t2', stock: 'portra400', scanner: 'lab', push: 0, border: 'none' };
+const st = { body: 'contax_t2', stock: 'portra400', scanner: 'lab', push: 0, border: 'none', frame: 'original' };
 try { Object.assign(st, JSON.parse(localStorage.getItem('filmlab') || '{}')); } catch {}
 if (!BODIES[st.body]) st.body = 'contax_t2';
 if (!STOCKS[st.stock]) st.stock = BODIES[st.body].stock;
@@ -59,7 +59,7 @@ async function frameOf(i, edge) {
   const bmp = i === 0 && firstBmp ? firstBmp : await createImageBitmap(files[i]);
   if (i === 0) firstBmp = bmp;
   const s = Math.min(1, edge / Math.max(bmp.width, bmp.height));
-  const W = Math.round(bmp.width * s), H = Math.round(bmp.height * s), f = E.frameFor(W, H, BODIES[st.body].aspect);
+  const W = Math.round(bmp.width * s), H = Math.round(bmp.height * s), f = st.frame === 'camera' ? E.frameFor(W, H, BODIES[st.body].aspect) : { w: W, h: H, ox: 0, oy: 0 };   // Original keeps the photo's own shape
   const cs = meta[i].p3 ? 'display-p3' : 'srgb';   // read the file's own numbers, as filmcam.py does
   const c = document.createElement('canvas'); c.width = f.w; c.height = f.h;
   let ctx; try { ctx = c.getContext('2d', { colorSpace: cs }); } catch { ctx = c.getContext('2d'); }
@@ -161,6 +161,7 @@ pick.addEventListener('change', async () => {
 });
 seg('#scan', [['lab', 'As calibrated'], ['frontier', 'Frontier'], ['noritsu', 'Noritsu']], 'scanner');
 seg('#push', [[-1, '−1'], [0, 'Box speed'], [1, '+1'], [2, '+2']], 'push');
+seg('#frame', [['original', 'Original'], ['camera', 'Camera format']], 'frame');
 seg('#border', [['none', 'None'], ['black', 'Black'], ['strip', 'Full strip'], ['white', 'White']], 'border');
 
 // ---- develop every chosen photo at full size
