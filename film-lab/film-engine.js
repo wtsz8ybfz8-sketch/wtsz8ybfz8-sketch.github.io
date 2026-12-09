@@ -18,6 +18,18 @@ const BODIES = {
   vignette: [0.30, 2.0], corner_soft: 0.40, ca: 0, mtf_um: 14, bloom: 0.05, flash: 'always', ambient_drop: 1.7, fixed_exposure: null },
  m6: { name: 'Leica M6', kind: '35mm rangefinder', frame_mm: 36, aspect: 1.5, stock: 'hp5', stocks: null,
   vignette: [0.30, 2.2], corner_soft: 0.20, ca: 0, mtf_um: 10, bloom: 0.04, flash: false, fixed_exposure: null },
+ // v2 additions: lens/format character from published specs, NOT yet calibrated against real scans
+ mju2: { name: 'Olympus mju II', kind: '35mm compact, auto flash', frame_mm: 36, aspect: 1.5, stock: 'ultramax400', stocks: null,
+  vignette: [0.34, 2.1], corner_soft: 0.30, ca: 0.0005, mtf_um: 10, bloom: 0.05, flash: false, fixed_exposure: null },
+ t4: { name: 'Yashica T4', kind: '35mm compact, Tessar', frame_mm: 36, aspect: 1.5, stock: 'portra400', stocks: null,
+  vignette: [0.30, 2.2], corner_soft: 0.22, ca: 0, mtf_um: 8, bloom: 0.04, flash: false, fixed_exposure: null },
+ k1000: { name: 'Pentax K1000', kind: '35mm SLR, 50mm', frame_mm: 36, aspect: 1.5, stock: 'gold', stocks: null,
+  vignette: [0.20, 2.3], corner_soft: 0.18, ca: 0, mtf_um: 10, bloom: 0.04, flash: false, fixed_exposure: null },
+ rollei: { name: 'Rolleiflex 2.8F', kind: '120 TLR, 6x6', frame_mm: 56, aspect: 1, stock: 'pro400h',
+  stocks: ['portra400', 'pro400h', 'cinestill800t', 'gold', 'hp5'],
+  vignette: [0.22, 2.2], corner_soft: 0.20, ca: 0, mtf_um: 8, bloom: 0.04, flash: false, fixed_exposure: null },
+ canon_ae1p: { name: 'Canon Sure Shot', kind: '35mm point-and-shoot, flash', frame_mm: 36, aspect: 1.5, stock: 'gold', stocks: null,
+  vignette: [0.40, 2.0], corner_soft: 0.45, ca: 0.0008, mtf_um: 15, bloom: 0.06, flash: 'always', ambient_drop: 1.4, fixed_exposure: null },
  // new in v2, not yet calibrated to scans: 6x6 frame (56 mm), so grain and halation are finer
  hasselblad: { name: 'Hasselblad 500C/M', kind: '120 medium format, 6x6', frame_mm: 56, aspect: 1, stock: 'portra400',
   stocks: ['portra400', 'pro400h', 'cinestill800t', 'gold', 'hp5'],
