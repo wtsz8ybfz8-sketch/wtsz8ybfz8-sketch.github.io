@@ -1,0 +1,289 @@
+/* Film engine: a straight port of filmcam.py (the six looks) so it runs on the phone.
+   Same physical chain, same numbers. Works in a Web Worker and in Node (for testing). */
+(function (root) {
+'use strict';
+// v1 looks, split: the body/lens gives format, vignetting, softness, CA, bloom, flash and fixed
+// exposure; the stock gives colour, curve, halation (CineStill has no anti-halation layer) and grain.
+// The default stock of each body is its v1 pairing, so v1 renders are unchanged.
+const BODIES = {
+ contax_t2: { name: 'Contax T2', kind: '35mm compact', frame_mm: 36, aspect: 1.5, stock: 'portra400', stocks: null,
+  vignette: [0.28, 2.2], corner_soft: 0.25, ca: 0, mtf_um: 9, bloom: 0.04, flash: false, fixed_exposure: null },
+ funsaver: { name: 'Kodak FunSaver', kind: 'Disposable, flash', frame_mm: 36, aspect: 1.5, stock: 'ultramax400', stocks: ['ultramax400'],
+  vignette: [0.55, 2.0], corner_soft: 0.85, ca: 0.0016, mtf_um: 22, bloom: 0.08, flash: true, fixed_exposure: { f: 10, t: 1 / 125 } },
+ ae1: { name: 'Canon AE-1', kind: '35mm SLR', frame_mm: 36, aspect: 1.5, stock: 'cinestill800t', stocks: null,
+  vignette: [0.32, 2.2], corner_soft: 0.30, ca: 0, mtf_um: 12, bloom: 0.06, flash: false, fixed_exposure: null },
+ fm2: { name: 'Nikon FM2', kind: '35mm SLR', frame_mm: 36, aspect: 1.5, stock: 'pro400h', stocks: null,
+  vignette: [0.22, 2.2], corner_soft: 0.20, ca: 0, mtf_um: 9, bloom: 0.05, flash: false, fixed_exposure: null },
+ flash_ps: { name: 'Point-and-shoot', kind: '35mm compact, direct flash', frame_mm: 36, aspect: 1.5, stock: 'gold', stocks: null,
+  vignette: [0.30, 2.0], corner_soft: 0.40, ca: 0, mtf_um: 14, bloom: 0.05, flash: 'always', ambient_drop: 1.7, fixed_exposure: null },
+ m6: { name: 'Leica M6', kind: '35mm rangefinder', frame_mm: 36, aspect: 1.5, stock: 'hp5', stocks: null,
+  vignette: [0.30, 2.2], corner_soft: 0.20, ca: 0, mtf_um: 10, bloom: 0.04, flash: false, fixed_exposure: null },
+ // new in v2, not yet calibrated to scans: 6x6 frame (56 mm), so grain and halation are finer
+ hasselblad: { name: 'Hasselblad 500C/M', kind: '120 medium format, 6x6', frame_mm: 56, aspect: 1, stock: 'portra400',
+  stocks: ['portra400', 'pro400h', 'cinestill800t', 'gold', 'hp5'],
+  vignette: [0.18, 2.2], corner_soft: 0.10, ca: 0, mtf_um: 7, bloom: 0.03, flash: false, fixed_exposure: null },
+};
+const STOCKS = {
+ portra400: { name: 'Kodak Portra 400', short: 'Portra 400', edge: 'KODAK PORTRA 400', iso: 400, exposure_ev: 0.5, wb: [1, 1, 1],
+  lo: [0.060, 0.055, 0.050], hi: [0.965, 0.955, 0.925], mid: [-0.05, 0, 0.08], k_lo: 0.62, k_hi: 0.42, sat: 0.93,
+  hues: [[140, 45, -12, 0.80, 0], [250, 40, -14, 0.78, 0.01], [55, 30, 2, 1.00, 0.01], [25, 25, 4, 0.92, 0]],
+  halation: [0.10, 0.004, [1, 0.40, 0.10]], adjacency: 0.12, grain: { um: 11, amp: 0.022, chroma: 0.35, coarse: 0.35 }, mono: null },
+ ultramax400: { name: 'Kodak UltraMax 400', short: 'UltraMax 400', edge: 'KODAK 400 UL', iso: 400, exposure_ev: 0.3, wb: [1, 1, 0.96],
+  lo: [0.065, 0.075, 0.060], hi: [0.975, 0.945, 0.860], mid: [-0.10, 0, 0.10], k_lo: 0.74, k_hi: 0.50, sat: 1.12,
+  hues: [[140, 45, -16, 0.92, 0], [250, 40, -6, 0.92, 0], [60, 35, -3, 1.12, 0], [30, 25, 0, 1.12, 0]],
+  halation: [0.14, 0.004, [1, 0.45, 0.12]], adjacency: 0.2, grain: { um: 16, amp: 0.032, chroma: 0.45, coarse: 0.45 }, mono: null },
+ cinestill800t: { name: 'CineStill 800T', short: 'CineStill 800T', edge: 'CINESTILL 800T', iso: 800, exposure_ev: 0, wb: [0.80, 0.94, 1.20],
+  lo: [0.040, 0.062, 0.078], hi: [0.965, 0.950, 0.950], mid: [0.05, 0, -0.05], k_lo: 0.64, k_hi: 0.45, sat: 0.96,
+  hues: [[140, 45, 18, 0.80, 0], [250, 40, -10, 0.95, 0], [55, 30, -4, 1.0, 0], [25, 25, -3, 1.08, 0]],
+  halation: [0.85, 0.006, [1, 0.22, 0.04]], adjacency: 0.15, grain: { um: 18, amp: 0.036, chroma: 0.50, coarse: 0.45 }, mono: null },
+ pro400h: { name: 'Fujifilm Pro 400H', short: 'Pro 400H', edge: 'FUJI 400H', iso: 400, exposure_ev: 1.0, wb: [0.98, 1, 1],
+  lo: [0.075, 0.088, 0.086], hi: [0.950, 0.962, 0.952], mid: [0.05, -0.05, 0], k_lo: 0.52, k_hi: 0.38, sat: 0.84,
+  hues: [[140, 50, 16, 0.80, 0.01], [250, 40, -12, 0.72, 0.02], [55, 30, -2, 0.94, 0.015], [25, 25, -6, 0.88, 0]],
+  halation: [0.06, 0.004, [1, 0.45, 0.15]], adjacency: 0.12, grain: { um: 10, amp: 0.020, chroma: 0.30, coarse: 0.30 }, mono: null },
+ gold: { name: 'Kodak Gold (flash-scan tuned)', short: 'Gold', edge: 'KODAK GOLD 200', iso: 400, exposure_ev: 0.35, wb: [0.97, 1, 0.97],
+  lo: [0.012, 0.012, 0.008], hi: [0.885, 0.900, 0.860], mid: [0.03, -0.06, 0.06], k_lo: 0.85, k_hi: 0.50, sat: 1.05,
+  hues: [[95, 30, 0, 1.12, 0], [55, 35, 6, 0.86, 0], [180, 40, 0, 0.92, 0]],
+  halation: [0.08, 0.004, [1, 0.45, 0.12]], adjacency: 0.2, grain: { um: 14, amp: 0.028, chroma: 0.40, coarse: 0.40 }, mono: null },
+ hp5: { name: 'Ilford HP5 Plus', short: 'HP5 Plus', edge: 'ILFORD HP5 PLUS', iso: 400, exposure_ev: 0, wb: [1, 1, 1],
+  lo: [0.045, 0.045, 0.045], hi: [0.955, 0.955, 0.955], mid: [0, 0, 0], k_lo: 0.78, k_hi: 0.55, sat: 0, hues: [],
+  halation: [0.05, 0.004, [1, 1, 1]], adjacency: 0.25, grain: { um: 20, amp: 0.050, chroma: 0, coarse: 0.50 }, mono: [0.30, 0.56, 0.14] },
+};
+// lab scan rendition, applied after the film (display-referred). From published lab comparisons,
+// not measured from scanner files: Frontier = punchier, warmer, deeper blacks, golden skin;
+// Noritsu = neutral black point, flatter, more shadow detail, softer colour.
+const SCANNERS = {
+ lab: { name: 'As calibrated' },
+ frontier: { name: 'Frontier', contrast: 0.28, black: 0.014, sat: 1.10, warm: [1.018, 1.0, 0.972] },
+ noritsu: { name: 'Noritsu', contrast: -0.16, black: -0.010, sat: 0.95, warm: [1.0, 1.0, 1.005] },
+};
+const LR = 0.2126, LG = 0.7152, LB = 0.0722;
+
+const S2L = new Float32Array(256);
+for (let i = 0; i < 256; i++) { const x = i / 255; S2L[i] = x <= 0.04045 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4); }
+const s2l = (x) => x <= 0.04045 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4);
+const l2s = (x) => { x = x < 0 ? 0 : x; return x <= 0.0031308 ? 12.92 * x : 1.055 * Math.pow(x, 1 / 2.4) - 0.055; };
+
+const M1 = [[0.4122214708, 0.5363325363, 0.0514459929], [0.2119034982, 0.6806995451, 0.1073969566], [0.0883024619, 0.2817188376, 0.6299787005]];
+const M2 = [[0.2104542553, 0.7936177850, -0.0040720468], [1.9779984951, -2.4285922050, 0.4505937099], [0.0259040371, 0.7827717662, -0.8086757660]];
+function inv3(m) {
+  const [a, b, c] = m[0], [d, e, f] = m[1], [g, h, i] = m[2];
+  const A = e * i - f * h, B = -(d * i - f * g), C = d * h - e * g, det = a * A + b * B + c * C;
+  return [[A / det, -(b * i - c * h) / det, (b * f - c * e) / det], [B / det, (a * i - c * g) / det, -(a * f - c * d) / det], [C / det, -(a * h - b * g) / det, (a * e - b * d) / det]];
+}
+const M1i = inv3(M1), M2i = inv3(M2);
+
+// ---- gaussian blur, scipy-compatible (truncate 4, mode reflect)
+function kernel(s) {
+  const r = Math.floor(4 * s + 0.5), k = new Float32Array(2 * r + 1); let sum = 0;
+  for (let i = -r; i <= r; i++) { k[i + r] = Math.exp(-0.5 * i * i / (s * s)); sum += k[i + r]; }
+  for (let i = 0; i < k.length; i++) k[i] /= sum;
+  return k;
+}
+const refl = (i, n) => { while (i < 0 || i >= n) { if (i < 0) i = -i - 1; if (i >= n) i = 2 * n - i - 1; } return i; };
+function gauss(src, w, h, s) {
+  const k = kernel(s), r = (k.length - 1) / 2, tmp = new Float32Array(w * h), out = new Float32Array(w * h);
+  const row = new Float32Array(w + 2 * r);
+  for (let y = 0; y < h; y++) {
+    const o = y * w;
+    for (let x = -r; x < w + r; x++) row[x + r] = src[o + refl(x, w)];
+    for (let x = 0; x < w; x++) { let a = 0; for (let j = 0; j < k.length; j++) a += k[j] * row[x + j]; tmp[o + x] = a; }
+  }
+  for (let y = 0; y < h; y++) {
+    const o = y * w;
+    for (let j = 0; j < k.length; j++) {
+      const kv = k[j], so = refl(y + j - r, h) * w;
+      for (let x = 0; x < w; x++) out[o + x] += kv * tmp[so + x];
+    }
+  }
+  return out;
+}
+// filmcam.blur: big sigmas run on a decimated copy and come back with linear zoom
+function blur(src, w, h, s) {
+  if (s < 0.3) return src;
+  if (s <= 6) return gauss(src, w, h, s);
+  const f = Math.floor(s / 3), sw = Math.ceil(w / f), sh = Math.ceil(h / f);
+  const small = new Float32Array(sw * sh);
+  for (let y = 0; y < sh; y++) for (let x = 0; x < sw; x++) small[y * sw + x] = src[y * f * w + x * f];
+  const b = gauss(small, sw, sh, s / f), out = new Float32Array(w * h);
+  const fy = (sh - 1) / Math.max(1, h - 1), fx = (sw - 1) / Math.max(1, w - 1);
+  for (let y = 0; y < h; y++) {
+    const yy = y * fy, y0 = Math.floor(yy), y1 = Math.min(sh - 1, y0 + 1), ty = yy - y0;
+    for (let x = 0; x < w; x++) {
+      const xx = x * fx, x0 = Math.floor(xx), x1 = Math.min(sw - 1, x0 + 1), tx = xx - x0;
+      const a = b[y0 * sw + x0] * (1 - tx) + b[y0 * sw + x1] * tx, c = b[y1 * sw + x0] * (1 - tx) + b[y1 * sw + x1] * tx;
+      out[y * w + x] = a * (1 - ty) + c * ty;
+    }
+  }
+  return out;
+}
+
+function rng(seed) { // mulberry32 + Box-Muller
+  let a = seed >>> 0, spare = null;
+  const u = () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return (((t ^ (t >>> 14)) >>> 0) + 1) / 4294967297; };
+  return () => { if (spare !== null) { const s = spare; spare = null; return s; } const r = Math.sqrt(-2 * Math.log(u())), t = 2 * Math.PI * u(); spare = r * Math.sin(t); return r * Math.cos(t); };
+}
+function crc32(str) { let c, crc = 0xFFFFFFFF; for (let i = 0; i < str.length; i++) { c = (crc ^ str.charCodeAt(i)) & 0xFF; for (let k = 0; k < 8; k++) c = c & 1 ? (c >>> 1) ^ 0xEDB88320 : c >>> 1; crc = (crc >>> 8) ^ c; } return (crc ^ 0xFFFFFFFF) >>> 0; }
+
+/* develop(rgba, w, h, opts)
+   rgba: pixels of the already-cropped 3:2 frame. opts.W/opts.H: size of the full (uncropped) frame
+   at this scale, opts.ox/oy: crop offset. Lens falloff is measured on the full frame, as filmcam does. */
+function develop(rgba, w, h, bodyKey, stockKey, opts) {
+  const o = opts || {}, log = {}, body = BODIES[bodyKey], stock = STOCKS[stockKey || body.stock];
+  const cam = Object.assign({}, body, stock, { flash: body.flash, name: body.name + ' + ' + stock.name });
+  const scan = SCANNERS[o.scanner || 'lab'], push = o.push || 0;
+  const W = o.W || w, H = o.H || h, ox = o.ox || 0, oy = o.oy || 0, N = w * h;
+  const big = Math.max(W, H), pxum = big / (cam.frame_mm * 1000);
+  let R = new Float32Array(N), G = new Float32Array(N), B = new Float32Array(N);
+  const hl = new Float32Array(N), rad = new Float32Array(N);
+  const cx = (W - 1) / 2, cy = (H - 1) / 2, ax = W / big, ay = H / big, nrm = Math.hypot(ax, ay);
+  for (let y = 0, i = 0; y < h; y++) {
+    const dy = ((y + oy - cy) / cy) * ay;
+    for (let x = 0; x < w; x++, i++) {
+      const dx = ((x + ox - cx) / cx) * ax;
+      rad[i] = Math.sqrt(dx * dx + dy * dy) / nrm;
+      let r = S2L[rgba[i * 4]], g = S2L[rgba[i * 4 + 1]], b = S2L[rgba[i * 4 + 2]];
+      // 1. highlight headroom, 2. stock white balance
+      const L = r * LR + g * LG + b * LB; let t = (L - 0.8) / 0.2; t = t < 0 ? 0 : t > 1 ? 1 : t; t *= t; hl[i] = t;
+      const m = 1 + 2 * t;
+      R[i] = r * m * cam.wb[0]; G[i] = g * m * cam.wb[1]; B[i] = b * m * cam.wb[2];
+    }
+  }
+  // 3. exposure
+  let ev = cam.exposure_ev + push, flash = false; const fx = cam.fixed_exposure;
+  if (fx && o.ev100 != null) {
+    const camEv = Math.log2(fx.f * fx.f / fx.t) - Math.log2(cam.iso / 100);
+    const d = Math.max(-4, Math.min(3, o.ev100 - camEv));
+    log.scene_ev100 = +o.ev100.toFixed(1); log.exposure_delta = +d.toFixed(1);
+    if (cam.flash && d < -1) flash = true; else ev += d * (d > 0 ? 0.35 : 0.8);
+  } else if (fx) log.exposure_delta = 'no EXIF: assumed correctly exposed';
+  if (cam.flash === 'always') {
+    const amb = Math.pow(2, -cam.ambient_drop);
+    for (let i = 0; i < N; i++) {
+      let fall = 1 - Math.pow(rad[i], 1.3); fall = fall < 0 ? 0 : fall > 1 ? 1 : fall; fall = Math.pow(fall, 1.5);
+      const m = (amb + (1 - amb) * fall) * (1 + 1.5 * hl[i] * fall);
+      R[i] *= m; G[i] *= m; B[i] *= m;
+    }
+    log.flash = 'direct';
+  } else if (flash) {
+    for (let i = 0; i < N; i++) { const m = 1 - 0.45 * Math.pow(rad[i], 1.6); R[i] *= m; G[i] *= m; B[i] *= m; }
+    const s = big * 0.01;
+    for (const C of [R, G, B]) { const bl = blur(C, w, h, s); for (let i = 0; i < N; i++) C[i] = C[i] * 0.85 + bl[i] * 0.15; }
+    log.flash = true;
+  }
+  const evm = Math.pow(2, ev), [vs, vp] = cam.vignette;
+  // 4. lens: vignette
+  for (let i = 0; i < N; i++) { const m = evm * (1 - vs * Math.pow(rad[i], vp)); R[i] *= m; G[i] *= m; B[i] *= m; }
+  // lateral chromatic aberration (red out, blue in), bilinear, edge-clamped
+  if (cam.ca) {
+    const lcx = cx - ox, lcy = cy - oy;
+    const warp = (C, k) => {
+      const out = new Float32Array(N);
+      for (let y = 0, i = 0; y < h; y++) {
+        let sy = lcy + (y - lcy) / k; sy = sy < 0 ? 0 : sy > h - 1 ? h - 1 : sy; const y0 = Math.floor(sy), y1 = Math.min(h - 1, y0 + 1), ty = sy - y0;
+        for (let x = 0; x < w; x++, i++) {
+          let sx = lcx + (x - lcx) / k; sx = sx < 0 ? 0 : sx > w - 1 ? w - 1 : sx; const x0 = Math.floor(sx), x1 = Math.min(w - 1, x0 + 1), tx = sx - x0;
+          out[i] = (C[y0 * w + x0] * (1 - tx) + C[y0 * w + x1] * tx) * (1 - ty) + (C[y1 * w + x0] * (1 - tx) + C[y1 * w + x1] * tx) * ty;
+        }
+      }
+      return out;
+    };
+    R = warp(R, 1 + cam.ca); B = warp(B, 1 - cam.ca);
+  }
+  const mtf = cam.mtf_um * pxum;
+  R = blur(R, w, h, mtf); G = blur(G, w, h, mtf); B = blur(B, w, h, mtf);
+  if (cam.corner_soft) {
+    const ss = Math.max(1.5, mtf * 4), mk = new Float32Array(N);
+    for (let i = 0; i < N; i++) { let t = (rad[i] - 0.45) / 0.55; t = t < 0 ? 0 : t > 1 ? 1 : t; mk[i] = t * t * cam.corner_soft; }
+    for (const C of [R, G, B]) { const s = blur(C, w, h, ss); for (let i = 0; i < N; i++) C[i] = C[i] * (1 - mk[i]) + s[i] * mk[i]; }
+  }
+  // 5. halation + bloom
+  const [hs, hsig, hcol] = cam.halation;
+  if (hs > 0) {
+    const src = new Float32Array(N);
+    for (let i = 0; i < N; i++) { const v = R[i] * LR + G[i] * LG + B[i] * LB - 0.9; src[i] = v > 0 ? v : 0; }
+    const halo = blur(src, w, h, big * hsig);
+    for (let i = 0; i < N; i++) { const v = hs * halo[i]; R[i] += v * hcol[0]; G[i] += v * hcol[1]; B[i] += v * hcol[2]; }
+  }
+  if (cam.bloom) {
+    for (const C of [R, G, B]) {
+      const t = new Float32Array(N); for (let i = 0; i < N; i++) { const v = C[i] - 0.7; t[i] = v > 0 ? v : 0; }
+      const b = blur(t, w, h, big * 0.0015); for (let i = 0; i < N; i++) C[i] += cam.bloom * b[i];
+    }
+  }
+  // 5b. adjacency (DIR-coupler edge effect): development is inhibited next to dense areas,
+  // so edges gain micro-contrast in log exposure. Spread ~40 um on the negative.
+  if (cam.adjacency) {
+    const sa = Math.max(0.6, 40 * pxum), a = cam.adjacency;
+    for (const C of [R, G, B]) { const b = blur(C, w, h, sa); for (let i = 0; i < N; i++) { const v = C[i] > 1e-5 ? C[i] : 1e-5, m = b[i] > 1e-5 ? b[i] : 1e-5; C[i] = v * Math.pow(v / m, a); } }
+  }
+  // 6. film response, 7. hue signature (OKLCh)
+  const lo = cam.lo, hi = cam.hi, mid = cam.mid, klo = cam.k_lo, khi = cam.k_hi, mono = cam.mono, sat = cam.sat, hues = cam.hues;
+  const curve = (v, c) => { const sc = Math.log2((v < 1e-5 ? 1e-5 : v) / 0.18) - mid[c]; const k = sc < 0 ? klo : khi; return lo[c] + (hi[c] - lo[c]) / (1 + Math.exp(-k * sc * 1.6)); };
+  const cl = (v) => v < 0 ? 0 : v > 1 ? 1 : v;
+  for (let i = 0; i < N; i++) {
+    let r = R[i], g = G[i], b = B[i];
+    if (mono) { r = g = b = r * mono[0] + g * mono[1] + b * mono[2]; }
+    else { const Y = r * LR + g * LG + b * LB; r = Y + (r - Y) * sat; g = Y + (g - Y) * sat; b = Y + (b - Y) * sat; }
+    r = s2l(cl(curve(r, 0))); g = s2l(cl(curve(g, 1))); b = s2l(cl(curve(b, 2)));
+    if (hues.length) {
+      let l1 = M1[0][0] * r + M1[0][1] * g + M1[0][2] * b, m1 = M1[1][0] * r + M1[1][1] * g + M1[1][2] * b, s1 = M1[2][0] * r + M1[2][1] * g + M1[2][2] * b;
+      l1 = Math.cbrt(l1 < 0 ? 0 : l1); m1 = Math.cbrt(m1 < 0 ? 0 : m1); s1 = Math.cbrt(s1 < 0 ? 0 : s1);
+      let L = M2[0][0] * l1 + M2[0][1] * m1 + M2[0][2] * s1, A = M2[1][0] * l1 + M2[1][1] * m1 + M2[1][2] * s1, Bb = M2[2][0] * l1 + M2[2][1] * m1 + M2[2][2] * s1;
+      const C = Math.hypot(A, Bb); let Hd = Math.atan2(Bb, A) * 180 / Math.PI; Hd = ((Hd % 360) + 360) % 360;
+      let dh = 0, cm = 1, dl = 0; const cw = C / 0.04 > 1 ? 1 : C / 0.04;
+      for (let q = 0; q < hues.length; q++) {
+        const [hc, hw, sh, cmul, ls] = hues[q];
+        const d = (((Hd - hc + 180) % 360) + 360) % 360 - 180, wg = Math.exp(-0.5 * (d / (hw / 2)) ** 2) * cw;
+        dh += wg * sh; cm *= 1 + wg * (cmul - 1); dl += wg * ls;
+      }
+      const H2 = (Hd + dh) * Math.PI / 180, C2 = C * cm; L += dl; A = C2 * Math.cos(H2); Bb = C2 * Math.sin(H2);
+      let a1 = M2i[0][0] * L + M2i[0][1] * A + M2i[0][2] * Bb, a2 = M2i[1][0] * L + M2i[1][1] * A + M2i[1][2] * Bb, a3 = M2i[2][0] * L + M2i[2][1] * A + M2i[2][2] * Bb;
+      a1 = a1 * a1 * a1; a2 = a2 * a2 * a2; a3 = a3 * a3 * a3;
+      r = M1i[0][0] * a1 + M1i[0][1] * a2 + M1i[0][2] * a3; g = M1i[1][0] * a1 + M1i[1][1] * a2 + M1i[1][2] * a3; b = M1i[2][0] * a1 + M1i[2][1] * a2 + M1i[2][2] * a3;
+      r = r < 0 ? 0 : r; g = g < 0 ? 0 : g; b = b < 0 ? 0 : b;
+    }
+    R[i] = l2s(r); G[i] = l2s(g); B[i] = l2s(b);
+  }
+  // 8. grain sized to the 35mm frame
+  const gr = Object.assign({}, cam.grain, { amp: cam.grain.amp * (1 + 0.4 * Math.max(0, -push)) }), rnd = rng(o.seed || 1), sig = Math.max(0.5, gr.um * pxum * 0.5);
+  const field = (s) => { const n = new Float32Array(N); for (let i = 0; i < N; i++) n[i] = rnd(); const f = gauss(n, w, h, s); return normStd(f); };
+  const normStd = (f) => { let m = 0, q = 0; for (let i = 0; i < N; i++) { m += f[i]; q += f[i] * f[i]; } m /= N; const sd = Math.sqrt(Math.max(0, q / N - m * m)) + 1e-6; for (let i = 0; i < N; i++) f[i] /= sd; return f; };
+  let base = field(sig); { const c2 = field(sig * 2.5); for (let i = 0; i < N; i++) base[i] += gr.coarse * c2[i]; } base = normStd(base);
+  const amp = new Float32Array(N);
+  for (let i = 0; i < N; i++) { const Y = R[i] * LR + G[i] * LG + B[i] * LB; const p = Y * (1 - Y); const dk = 0.25 - Y; amp[i] = gr.amp * (0.35 + 2.6 * Math.pow(p > 0 ? p : 0, 0.8) + 0.25 * (dk < 0 ? 0 : dk > 1 ? 1 : dk) * 4); }
+  if (gr.chroma > 0) {
+    for (const C of [R, G, B]) { const f = field(sig); for (let i = 0; i < N; i++) C[i] += amp[i] * ((1 - gr.chroma) * base[i] + gr.chroma * f[i]); }
+  } else { for (let i = 0; i < N; i++) { const v = amp[i] * base[i]; R[i] += v; G[i] += v; B[i] += v; } }
+  // 9. lab scan rendition
+  if (scan.contrast !== undefined) {
+    const k = 1 / (1 - scan.black), [wr, wg, wb] = scan.warm;
+    for (let i = 0; i < N; i++) {
+      let r = R[i], g = G[i], b = B[i];
+      const Y = r * LR + g * LG + b * LB, mw = 4 * Y * (1 - Y) > 0 ? 4 * Y * (1 - Y) : 0;   // warmth lives in the mids
+      r = Y + (r - Y) * scan.sat; g = Y + (g - Y) * scan.sat; b = Y + (b - Y) * scan.sat;
+      r *= 1 + (wr - 1) * mw; g *= 1 + (wg - 1) * mw; b *= 1 + (wb - 1) * mw;
+      const sc = (v) => { v = (v - scan.black) * k; const c = v < 0 ? 0 : v > 1 ? 1 : v, s = c * c * (3 - 2 * c); return v + scan.contrast * (s - c); };
+      R[i] = sc(r); G[i] = sc(g); B[i] = sc(b);
+    }
+  }
+  const out = new Uint8ClampedArray(N * 4);
+  for (let i = 0; i < N; i++) { out[i * 4] = R[i] * 255; out[i * 4 + 1] = G[i] * 255; out[i * 4 + 2] = B[i] * 255; out[i * 4 + 3] = 255; }
+  return { pixels: out, log };
+}
+
+// 3:2 crop of a w x h frame (filmcam step 9)
+function frameFor(ww, hh, asp) {
+  if (asp === 1) { const s = Math.min(ww, hh); return { w: s, h: s, ox: Math.floor((ww - s) / 2), oy: Math.floor((hh - s) / 2) }; }
+  return frame32(ww, hh);
+}
+function frame32(ww, hh) {
+  let tw, th;
+  if (ww >= hh) { if (ww / hh < 1.5) { tw = ww; th = Math.floor(ww / 1.5); } else { tw = Math.floor(hh * 1.5); th = hh; } }
+  else { if (hh / ww < 1.5) { th = hh; tw = Math.floor(hh / 1.5); } else { th = Math.floor(ww * 1.5); tw = ww; } }
+  th = Math.min(th, hh); tw = Math.min(tw, ww);
+  return { w: tw, h: th, ox: Math.floor((ww - tw) / 2), oy: Math.floor((hh - th) / 2) };
+}
+
+const api = { BODIES, STOCKS, SCANNERS, develop, frame32, frameFor, crc32 };
+if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.FilmEngine = api;
+})(typeof self !== 'undefined' ? self : this);

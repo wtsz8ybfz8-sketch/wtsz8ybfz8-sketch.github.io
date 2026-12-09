@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Film Lab</title>
+<meta name="robots" content="noindex">
+<meta name="claude:search" content="A phone photo developer: pick photos, choose a film camera, load a film stock it takes, choose exposure, lab scan and border, then develop at full size and save. Dark darkroom styling with edge-printed film frames. Also known as a film filter, film emulation or LUT app.">
+<meta name="description" content="Develop phone photos in six film looks, on the phone itself.">
+<meta name="theme-color" content="#121110">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Film Lab">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;600;800&family=Archivo+Narrow:wght@500;700&display=swap" rel="stylesheet">
+<style>
+/* Feeling: darkroom, tactile, unhurried; the photo is the only bright thing.
+   Job: get a photo developed in one look and into Photos.
+   Signature: your own photo on a contact sheet, six frames, edge-printed like a strip of negative. */
+:root{--bg:#121110;--ink:#f1ece4;--mute:#9c958b;--rebate:#050505;--edge:#e9a43b;--safe:#e0442e;--line:#2a2724;
+  --sa-t:env(safe-area-inset-top);--sa-b:env(safe-area-inset-bottom)}
+*{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
+html{background:var(--bg)}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Archivo,system-ui,sans-serif;
+  padding:calc(var(--sa-t) + 20px) 18px calc(var(--sa-b) + 110px);max-width:760px;margin-inline:auto;overflow-x:clip}
+header{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin-bottom:22px}
+h1{font-size:15px;font-weight:800;letter-spacing:.02em;margin:0}
+h1 i{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--safe);margin-right:8px;box-shadow:0 0 14px var(--safe)}
+#count{color:var(--mute);font-size:14px}
+.start h2{font-size:clamp(34px,10vw,52px);line-height:1.02;letter-spacing:-.02em;font-weight:800;margin:8px 0 14px;text-wrap:balance}
+.start p{color:var(--mute);max-width:34ch;margin:0 0 28px}
+.drop{display:flex;flex-direction:column;justify-content:flex-end;min-height:min(56vh,440px);padding:22px;border-radius:6px;cursor:pointer;
+  background:repeating-linear-gradient(90deg,var(--rebate) 0 14px,transparent 14px 22px) top/100% 10px no-repeat,
+             repeating-linear-gradient(90deg,var(--rebate) 0 14px,transparent 14px 22px) bottom/100% 10px no-repeat,#1c1a18;
+  border:1px solid var(--line);position:relative}
+.drop b{font-size:22px;font-weight:800}
+.drop span{color:var(--mute);font-size:14px;margin-top:4px}
+.drop:focus-within{outline:2px solid var(--edge);outline-offset:3px}
+#pick{position:absolute;inset:0;opacity:0;width:100%;height:100%;cursor:pointer}
+.looks{display:flex;flex-wrap:wrap;gap:6px 14px;margin-top:22px;color:var(--mute);font:500 13px 'Archivo Narrow',sans-serif;letter-spacing:.04em;text-transform:uppercase}
+/* lab */
+.pv{position:relative;margin:0 0 6px;background:#000;border-radius:3px;overflow:hidden;touch-action:pan-y;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;min-height:200px}
+.pv img{display:block;width:100%;height:auto;max-height:56vh;object-fit:contain}
+.pv .before{position:absolute;inset:0;height:100%;object-fit:contain;background:#000;opacity:0;transition:opacity .12s}
+.pv.show .before{opacity:1}
+.pv.busy #pvAfter{opacity:.55;transition:opacity .2s}
+.pv figcaption{position:absolute;left:0;right:0;bottom:0;padding:18px 10px 8px;font-size:12px;color:#ddd6cc;background:linear-gradient(transparent,rgba(0,0,0,.7))}
+h3{font-size:13px;font-weight:600;color:var(--mute);margin:22px 0 8px}
+h3 small{font-weight:400;opacity:.8}
+.rail{display:flex;gap:8px;overflow-x:auto;scroll-snap-type:x mandatory;margin:0 -18px;padding:0 18px 4px;scrollbar-width:none}
+.rail::-webkit-scrollbar{display:none}
+.body{all:unset;flex:none;scroll-snap-align:start;cursor:pointer;min-height:44px;padding:10px 14px;border-radius:10px;background:#1d1b19;border:1px solid var(--line);display:flex;flex-direction:column;gap:1px}
+.body b{font-size:15px;font-weight:600;white-space:nowrap}.body small{font-size:12px;color:var(--mute);white-space:nowrap}
+.body[aria-pressed=true]{background:var(--ink);color:#111;border-color:var(--ink)}.body[aria-pressed=true] small{color:#55504a}
+.stocks{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:3px;background:var(--rebate);padding:3px;border-radius:4px}
+.frame{all:unset;cursor:pointer;display:block;background:var(--rebate);padding:6px 5px 8px;position:relative;border-radius:2px}
+.frame[aria-pressed=true]{box-shadow:inset 0 0 0 2px var(--edge)}
+.frame:focus-visible,.body:focus-visible,.seg button:focus-visible{outline:2px solid var(--edge);outline-offset:2px}
+.frame b{display:block;font:700 11px 'Archivo Narrow',sans-serif;letter-spacing:.06em;color:var(--edge);padding-top:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-transform:uppercase}
+.pic{display:block;aspect-ratio:3/2;background:#1d1b19;overflow:hidden}.pic.sq{aspect-ratio:1}
+.pic img{width:100%;height:100%;object-fit:cover;display:block}
+.wait{display:block;height:100%;background:linear-gradient(100deg,#1d1b19 30%,#2a2724 50%,#1d1b19 70%) 0 0/300% 100%;animation:w 1.4s linear infinite}
+@keyframes w{to{background-position:-300% 0}}
+.seg{display:flex;background:#1d1b19;border:1px solid var(--line);border-radius:12px;padding:3px;gap:3px}
+.seg button{flex:1;min-height:44px;border:0;border-radius:9px;background:transparent;color:var(--ink);font:500 14px Archivo,sans-serif;cursor:pointer;padding:0 4px}
+.seg button[aria-pressed=true]{background:#3a3632;font-weight:600}
+.res img{display:block;width:100%;height:auto;border-radius:3px}
+/* results */
+#status{color:var(--mute);margin:0 0 16px;font-size:15px}
+.res{margin:0 0 22px}
+.cmp{position:relative;border-radius:3px;overflow:hidden;background:#000;touch-action:pan-y;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+.cmp img{display:block;width:100%;height:auto}
+.cmp .before{position:absolute;inset:0;height:100%;object-fit:cover;opacity:0;transition:opacity .12s}
+.cmp.show .before{opacity:1}
+figcaption{color:var(--mute);font-size:13px;margin-top:8px}
+.bar{position:fixed;left:0;right:0;bottom:0;padding:12px 18px calc(var(--sa-b) + 12px);background:linear-gradient(transparent,var(--bg) 30%);display:flex;gap:10px;justify-content:center}
+.bar button{font:600 16px Archivo,sans-serif;min-height:50px;border-radius:25px;padding:0 22px;border:0;cursor:pointer}
+#save{background:var(--ink);color:#111;flex:1;max-width:340px}
+#again,#back{background:#2a2724;color:var(--ink)}
+.bar button:focus-visible{outline:2px solid var(--edge);outline-offset:2px}
+section,.bar{display:none}
+body[data-step=start] .start,body[data-step=lab] .lab,body[data-step=dev] .done,body[data-step=done] .done{display:block}
+body[data-step=done] .donebar,body[data-step=lab] .labbar{display:flex}
+#go{background:var(--ink);color:#111;flex:1;max-width:340px}
+body[data-step=dev] #status::before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--safe);margin-right:8px;animation:p 1s ease-in-out infinite alternate}
+@keyframes p{to{opacity:.25}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body data-step="start">
+<header><h1><i></i>Film Lab</h1><span id="count"></span></header>
+
+<section class="start">
+  <h2>Your photos, developed on film.</h2>
+  <p>Choose a camera, load a film it takes, pick how the lab scans it. It all happens on this phone. Nothing is uploaded.</p>
+  <label class="drop"><input id="pick" type="file" accept="image/*" multiple>
+    <b>Choose photos</b><span>One or a whole batch</span></label>
+  <div class="looks"><span>Contax T2</span><span>FunSaver</span><span>AE-1</span><span>FM2</span><span>Point-and-shoot</span><span>M6</span><span>Hasselblad 6x6</span></div>
+</section>
+
+<section class="lab">
+  <figure id="pv" class="pv"><img id="pvAfter" alt="Preview in the chosen camera and film"><img id="pvBefore" class="before" alt="Original photo"><figcaption id="pvCap">Developing a preview…</figcaption></figure>
+  <h3>Camera</h3>
+  <div id="bodies" class="rail"></div>
+  <h3>Film <small>only what that camera can load</small></h3>
+  <div id="stocks" class="stocks"></div>
+  <h3>Exposure</h3><div id="push" class="seg"></div>
+  <h3>Lab scan</h3><div id="scan" class="seg"></div>
+  <h3>Border</h3><div id="border" class="seg"></div>
+</section>
+
+<section class="done">
+  <h2>Developed</h2>
+  <p id="status"></p>
+  <div id="results"></div>
+</section>
+
+<div class="bar labbar"><button id="go" type="button">Develop</button></div>
+<div class="bar donebar"><button id="back" type="button">Looks</button><button id="save" type="button">Save to Photos</button><button id="again" type="button">New</button></div>
+
+<script src="film-engine.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,204 @@
+{
+const E = FilmEngine, BODIES = E.BODIES, STOCKS = E.STOCKS;
+const MAX_EDGE = 4032;            // iPhone 12MP width; Safari caps a canvas at 16.7MP
+const $ = (s) => document.querySelector(s);
+const pick = $('#pick'), status = $('#status'), results = $('#results');
+const st = { body: 'contax_t2', stock: 'portra400', scanner: 'lab', push: 0, border: 'none' };
+try { Object.assign(st, JSON.parse(localStorage.getItem('filmlab') || '{}')); } catch {}
+if (!BODIES[st.body]) st.body = 'contax_t2';
+if (!STOCKS[st.stock]) st.stock = BODIES[st.body].stock;
+let files = [], meta = [], outputs = [], jid = 0;
+const worker = new Worker('worker.js'), jobs = new Map();
+worker.onmessage = (e) => { const j = jobs.get(e.data.id); jobs.delete(e.data.id); e.data.error ? j.no(new Error(e.data.error)) : j.ok(e.data); };
+const run = (fr, seed, stock) => new Promise((ok, no) => { const id = ++jid; jobs.set(id, { ok, no });
+  worker.postMessage({ id, pixels: fr.pixels, w: fr.w, h: fr.h, body: st.body, stock: stock || st.stock, opts: { ...fr.opts, seed, scanner: st.scanner, push: st.push } }, [fr.pixels.buffer]); });
+const save = () => { try { localStorage.setItem('filmlab', JSON.stringify(st)); } catch {} };
+const okStock = (b, s) => !BODIES[b].stocks || BODIES[b].stocks.includes(s);
+
+// ---- JPEG metadata: EXIF exposure (FunSaver's fixed shutter), the EXIF block to keep, P3 profile
+function readMeta(buf) {
+  const v = new DataView(buf), m = { ev100: null, app1: null, p3: false };
+  if (v.byteLength < 4 || v.getUint16(0) !== 0xFFD8) return m;
+  let p = 2;
+  while (p + 4 < v.byteLength) {
+    if (v.getUint8(p) !== 0xFF) break;
+    const mk = v.getUint8(p + 1), len = v.getUint16(p + 2);
+    if (mk === 0xDA) break;
+    if (mk === 0xE1 && v.getUint32(p + 4) === 0x45786966 && !m.app1) { m.app1 = new Uint8Array(buf.slice(p, p + 2 + len)); m.ev100 = exifEv(v, p + 10); }
+    if (mk === 0xE2) { const s = new Uint8Array(buf, p + 4, len - 2); m.p3 = m.p3 || hasP3(s); }
+    p += 2 + len;
+  }
+  return m;
+}
+function hasP3(s) { let a = ''; for (let i = 0; i < s.length; i++) a += String.fromCharCode(s[i]); return /Display P3/.test(a) || /Display P3/.test(a.replace(/\0/g, '')); }
+function exifEv(v, t) {
+  try {
+    const le = v.getUint16(t) === 0x4949, u16 = (o) => v.getUint16(t + o, le), u32 = (o) => v.getUint32(t + o, le);
+    const tags = (ifd) => { const n = u16(ifd), r = {}; for (let i = 0; i < n; i++) { const e = ifd + 2 + i * 12; r[u16(e)] = e; } return r; };
+    const ifd0 = tags(u32(4)); if (!ifd0[0x8769]) return null;
+    const ex = tags(u32(ifd0[0x8769] + 8)), rat = (e) => { const o = u32(e + 8); return u32(o) / u32(o + 4); };
+    const T = rat(ex[0x829A]), Nf = rat(ex[0x829D]), iso = u16(ex[0x8827] + 8);
+    return Math.log2(Nf * Nf / T) - Math.log2(iso / 100);
+  } catch { return null; }
+}
+function exifUpright(app1) {
+  const b = app1.slice(), v = new DataView(b.buffer), t = 10, le = v.getUint16(t) === 0x4949;
+  try { const ifd = t + v.getUint32(t + 4, le), n = v.getUint16(ifd, le);
+    for (let i = 0; i < n; i++) { const e = ifd + 2 + i * 12; if (v.getUint16(e, le) === 0x0112) v.setUint16(e + 8, 1, le); } } catch {}
+  return b;
+}
+async function withExif(blob, app1) {
+  if (!app1) return blob;
+  const j = new Uint8Array(await blob.arrayBuffer());
+  return new Blob([j.subarray(0, 2), exifUpright(app1), j.subarray(2)], { type: 'image/jpeg' });
+}
+
+// ---- read a photo into the camera's frame (3:2 or 6x6) at a given long edge
+let firstBmp = null;
+async function frameOf(i, edge) {
+  const bmp = i === 0 && firstBmp ? firstBmp : await createImageBitmap(files[i]);
+  if (i === 0) firstBmp = bmp;
+  const s = Math.min(1, edge / Math.max(bmp.width, bmp.height));
+  const W = Math.round(bmp.width * s), H = Math.round(bmp.height * s), f = E.frameFor(W, H, BODIES[st.body].aspect);
+  const cs = meta[i].p3 ? 'display-p3' : 'srgb';   // read the file's own numbers, as filmcam.py does
+  const c = document.createElement('canvas'); c.width = f.w; c.height = f.h;
+  let ctx; try { ctx = c.getContext('2d', { colorSpace: cs }); } catch { ctx = c.getContext('2d'); }
+  ctx.drawImage(bmp, f.ox / s, f.oy / s, f.w / s, f.h / s, 0, 0, f.w, f.h);
+  let d; try { d = ctx.getImageData(0, 0, f.w, f.h, { colorSpace: cs }); } catch { d = ctx.getImageData(0, 0, f.w, f.h); }
+  if (i !== 0 && bmp.close) bmp.close();
+  c.width = c.height = 0;
+  return { pixels: d.data, w: f.w, h: f.h, opts: { W, H, ox: f.ox, oy: f.oy, ev100: meta[i].ev100 } };
+}
+const blobOf = (c, q) => new Promise((ok) => c.toBlob(ok, 'image/jpeg', q));
+
+// ---- film borders: filed-out black carrier, full strip with perforations and edge print, or a white print border
+function bordered(r, kind, n) {
+  const src = document.createElement('canvas'); src.width = r.w; src.height = r.h;
+  src.getContext('2d').putImageData(new ImageData(r.pixels, r.w, r.h), 0, 0);
+  if (kind === 'none') return src;
+  const body = BODIES[st.body], stock = STOCKS[st.stock], port = r.h > r.w;
+  const L = port ? r.h : r.w, S = port ? r.w : r.h;                 // film runs along the long edge
+  const mm = L / body.frame_mm, sq = body.aspect === 1;
+  let padL, padS;
+  if (kind === 'white') padL = padS = Math.round(S * 0.05);
+  else if (kind === 'black') padL = padS = Math.round(mm * 1.2);
+  else { padL = Math.round(mm * 2); padS = Math.round(sq ? mm * 2.5 : mm * 5.5); }
+  const c = document.createElement('canvas'); c.width = L + 2 * padL; c.height = S + 2 * padS;
+  const x = c.getContext('2d');
+  x.fillStyle = kind === 'white' ? '#f6f4ef' : '#070707'; x.fillRect(0, 0, c.width, c.height);
+  if (port) { x.save(); x.translate(padL, padS + S); x.rotate(-Math.PI / 2); x.drawImage(src, 0, 0); x.restore(); }
+  else x.drawImage(src, padL, padS);
+  if (kind === 'black') { // a filed carrier is never a clean rectangle
+    x.fillStyle = '#070707'; const rnd = mulberry(n + 7);
+    for (let i = 0; i < 40; i++) {
+      x.fillRect(padL + rnd() * L, padS - 1, mm * (0.2 + rnd()), mm * 0.15 * rnd() + 1);
+      x.fillRect(padL + rnd() * L, padS + S - mm * 0.15 * rnd(), mm * (0.2 + rnd()), mm * 0.2);
+    }
+  }
+  if (kind === 'strip') {
+    const ink = /ILFORD/.test(stock.edge) ? 'rgba(225,225,220,.85)' : /FUJI/.test(stock.edge) ? 'rgba(228,214,120,.85)' : 'rgba(240,160,58,.88)';
+    if (!sq) { // 35mm: 4.75 mm perforation pitch; backlit on a scan, so they read light
+      x.fillStyle = 'rgba(236,232,224,.92)';
+      for (let k = -1; k < 9; k++) for (const y of [padS - mm * 4.1, padS + S + mm * 2.1]) rr(x, padL + (k + 0.5) * mm * 4.75 - mm, y, mm * 1.98, mm * 2.0, mm * 0.5);
+    }
+    x.fillStyle = ink; x.font = `700 ${Math.round(mm * 1.25)}px 'Archivo Narrow', sans-serif`; x.textBaseline = 'middle';
+    x.fillText(`${stock.edge}   ${n * 2 + 12}`, padL + mm * 2, sq ? padS - mm * 1.25 : padS - mm * 1.0);
+    x.fillText(`${n * 2 + 12}A  ▸`, padL + L * 0.62, sq ? padS + S + mm * 1.25 : padS + S + mm * 1.0);
+  }
+  if (!port) return c;
+  const o = document.createElement('canvas'); o.width = c.height; o.height = c.width;   // turn it back upright
+  const ox = o.getContext('2d'); ox.translate(o.width, 0); ox.rotate(Math.PI / 2); ox.drawImage(c, 0, 0);
+  return o;
+}
+function rr(x, a, b, w, h, r) { x.beginPath(); x.roundRect ? x.roundRect(a, b, w, h, r) : x.rect(a, b, w, h); x.fill(); }
+function mulberry(a) { return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+
+// ---- the lab screen: camera, then film, then how it was exposed and scanned
+function seg(id, items, key) {
+  $(id).innerHTML = items.map(([v, l]) => `<button type="button" data-v="${v}" aria-pressed="${String(st[key]) === String(v)}">${l}</button>`).join('');
+  $(id).onclick = (e) => { const b = e.target.closest('button'); if (!b) return;
+    st[key] = key === 'push' ? +b.dataset.v : b.dataset.v; save(); seg(id, items, key); preview(); if (key !== 'border') thumbs(); };
+}
+function drawBodies() {
+  $('#bodies').innerHTML = Object.entries(BODIES).map(([k, b]) => `<button type="button" class="body" data-k="${k}" aria-pressed="${k === st.body}"><b>${b.name}</b><small>${b.kind}</small></button>`).join('');
+}
+$('#bodies').addEventListener('click', (e) => { const b = e.target.closest('.body'); if (!b) return;
+  st.body = b.dataset.k; if (!okStock(st.body, st.stock)) st.stock = BODIES[st.body].stock; save(); drawBodies(); thumbs(); preview(); });
+let thumbGen = 0;
+async function thumbs() {
+  const g = ++thumbGen, list = Object.keys(STOCKS).filter((s) => okStock(st.body, s));
+  $('#stocks').innerHTML = list.map((k) => `<button type="button" class="frame" data-k="${k}" aria-pressed="${k === st.stock}"><span class="pic${BODIES[st.body].aspect === 1 ? ' sq' : ''}"><span class="wait"></span></span><b>${STOCKS[k].short}</b></button>`).join('');
+  for (const k of list) {
+    if (g !== thumbGen) return;
+    const fr = await frameOf(0, 420); const r = await run(fr, E.crc32(files[0].name), k);
+    if (g !== thumbGen) return;
+    const img = new Image(); img.alt = ''; img.src = URL.createObjectURL(await blobOf(bordered(r, 'none', 0), 0.8));
+    $(`#stocks [data-k="${k}"] .pic`)?.replaceChildren(img);
+  }
+}
+$('#stocks').addEventListener('click', (e) => { const b = e.target.closest('.frame'); if (!b) return;
+  st.stock = b.dataset.k; save(); $('#stocks').querySelectorAll('.frame').forEach((x) => x.setAttribute('aria-pressed', x === b)); preview(); });
+let prevGen = 0;
+async function preview() {
+  const g = ++prevGen; $('#pv').classList.add('busy');
+  const fr = await frameOf(0, 1100); const r = await run(fr, E.crc32(files[0].name + st.body + st.stock));
+  if (g !== prevGen) return;
+  $('#pvAfter').src = URL.createObjectURL(await blobOf(bordered(r, st.border, 0), 0.88)); $('#pv').classList.remove('busy');
+  $('#pvCap').textContent = `${BODIES[st.body].name} · ${STOCKS[st.stock].name} · ${E.SCANNERS[st.scanner].name} scan${st.push ? ` · ${st.push > 0 ? '+' : '−'}${Math.abs(st.push)} stop` : ''} · hold to compare`;
+}
+
+pick.addEventListener('change', async () => {
+  files = [...pick.files]; if (!files.length) return;
+  if (firstBmp && firstBmp.close) firstBmp.close(); firstBmp = null;
+  meta = await Promise.all(files.map(async (f) => readMeta(await f.arrayBuffer())));
+  document.body.dataset.step = 'lab'; results.innerHTML = ''; outputs = [];
+  $('#count').textContent = files.length === 1 ? '1 photo' : files.length + ' photos';
+  $('#go').textContent = files.length === 1 ? 'Develop' : `Develop ${files.length} photos`;
+  const bmp = await createImageBitmap(files[0]), c = document.createElement('canvas'), s = 900 / Math.max(bmp.width, bmp.height);
+  c.width = Math.round(bmp.width * s); c.height = Math.round(bmp.height * s); c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+  $('#pvBefore').src = URL.createObjectURL(await blobOf(c, 0.85)); bmp.close && bmp.close();
+  drawBodies(); thumbs(); preview();
+});
+seg('#scan', [['lab', 'As calibrated'], ['frontier', 'Frontier'], ['noritsu', 'Noritsu']], 'scanner');
+seg('#push', [[-1, '−1'], [0, 'Box speed'], [1, '+1'], [2, '+2']], 'push');
+seg('#border', [['none', 'None'], ['black', 'Black'], ['strip', 'Full strip'], ['white', 'White']], 'border');
+
+// ---- develop every chosen photo at full size
+$('#go').addEventListener('click', async () => {
+  if (document.body.dataset.busy) return;
+  document.body.dataset.busy = '1'; document.body.dataset.step = 'dev'; outputs = []; results.innerHTML = '';
+  const tag = `${st.body}_${st.stock}`;
+  try {
+    for (let i = 0; i < files.length; i++) {
+      status.textContent = `Developing ${i + 1} of ${files.length}…`;
+      const t0 = performance.now(), fr = await frameOf(i, MAX_EDGE);
+      const r = await run(fr, E.crc32(files[i].name + st.body + st.stock));
+      const c = bordered(r, st.border, i), out = await withExif(await blobOf(c, 0.93), meta[i].app1);
+      const dims = `${c.width}×${c.height}`; c.width = c.height = 0;
+      outputs.push(new File([out], files[i].name.replace(/\.[^.]+$/, '') + '_' + tag + '.jpg', { type: 'image/jpeg', lastModified: files[i].lastModified }));
+      results.insertAdjacentHTML('beforeend', `<figure class="res"><img src="${URL.createObjectURL(out)}" alt="Developed photo"><figcaption>${dims} · ${((performance.now() - t0) / 1000).toFixed(1)}s</figcaption></figure>`);
+    }
+    status.textContent = `${BODIES[st.body].name} · ${STOCKS[st.stock].name} · ${E.SCANNERS[st.scanner].name} scan. Save puts them in Photos with the original date.`;
+  } catch (err) { status.textContent = 'This photo could not be developed: ' + (err && err.message || err); }
+  delete document.body.dataset.busy; document.body.dataset.step = 'done';
+});
+
+// hold the preview to see the original
+const pv = $('#pv');
+pv.addEventListener('pointerdown', () => pv.classList.add('show'));
+['pointerup', 'pointercancel', 'pointerleave'].forEach((t) => pv.addEventListener(t, () => pv.classList.remove('show')));
+pv.addEventListener('contextmenu', (e) => e.preventDefault());
+
+// ---- save: share sheet ("Save Image") on iPhone; Claude's own saver inside Claude; else download
+let dl = null; try { window.claude && claude.use('downloads').then((d) => { dl = d; }, () => {}); } catch {}
+$('#save').addEventListener('click', async () => {
+  if (!outputs.length) return;
+  if (navigator.canShare && navigator.canShare({ files: outputs })) {
+    try { await navigator.share({ files: outputs }); return; } catch (err) { if (err.name === 'AbortError') return; }
+  }
+  if (dl) { for (const f of outputs) { try { await dl.save({ filename: f.name, data: f }); } catch (err) { if (err && err.code === 'declined') return; } } return; }
+  for (const f of outputs) { const a = document.createElement('a'); a.href = URL.createObjectURL(f); a.download = f.name; document.body.append(a); a.click(); a.remove(); }
+});
+$('#again').addEventListener('click', () => { pick.value = ''; document.body.dataset.step = 'start'; window.scrollTo(0, 0); });
+$('#back').addEventListener('click', () => { document.body.dataset.step = 'lab'; });
+}
