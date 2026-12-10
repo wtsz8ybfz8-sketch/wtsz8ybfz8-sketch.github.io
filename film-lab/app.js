@@ -221,7 +221,7 @@ $('#go').addEventListener('click', async () => {
   const tag = `${st.body}_${st.stock}`;
   try {
     for (let i = 0; i < files.length; i++) {
-      status.textContent = `Developing ${i + 1} of ${files.length}…`;
+      status.textContent = `Developing ${i + 1} of ${files.length}…`;status.textContent = `${BODIES[st.body].name} · ${STOCKS[st.stock].name} · ${E.SCANNERS[st.scanner].name} scan. ${isTouch ? 'Save puts them in Photos with the original date.' : 'Download saves the full-resolution JPEG with original EXIF date.'}`;
       const t0 = performance.now(), fr = await frameOf(i, MAX_EDGE);
       const r = await run(fr, E.crc32(files[i].name + st.body + st.stock));
       const c = bordered(r, st.border, i), out = await jpeg(c, 0.93, i, true);
