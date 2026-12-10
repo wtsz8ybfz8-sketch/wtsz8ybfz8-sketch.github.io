@@ -2,7 +2,8 @@
 const E = FilmEngine, BODIES = E.BODIES, STOCKS = E.STOCKS;
 const MAX_EDGE = 4032;            // iPhone 12MP width; Safari caps a canvas at 16.7MP
 const $ = (s) => document.querySelector(s);
-const pick = $('#pick'), status = $('#status'), results = $('#results');
+const pick = $('#pick'), status = $('#status'), results = $('#results');const isTouch = matchMedia('(pointer: coarse)').matches;
+if (!isTouch) $('#save').textContent = 'Download';
 const st = { body: 'contax_t2', stock: 'portra400', scanner: 'frontier', push: 0, border: 'none', frame: 'camera', flash: 'auto', soft: 2, date: 'off', dust: 'off', leak: 'off' };
 try { Object.assign(st, JSON.parse(localStorage.getItem('filmlab3') || '{}')); } catch {}
 if (!BODIES[st.body]) st.body = 'contax_t2';
