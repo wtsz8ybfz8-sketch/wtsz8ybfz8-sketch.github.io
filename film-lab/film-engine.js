@@ -80,8 +80,8 @@ const STOCKS = {
 // Noritsu = neutral black point, flatter, more shadow detail, softer colour.
 const SCANNERS = {
  lab: { name: 'As calibrated' },
- frontier: { name: 'Frontier', sharpen: 0.55, contrast: 0.28, black: 0.014, sat: 1.10, warm: [1.018, 1.0, 0.972] },
- noritsu: { name: 'Noritsu', sharpen: 0.25, contrast: -0.16, black: -0.010, sat: 0.95, warm: [1.0, 1.0, 1.005] },
+ frontier: { name: 'Frontier', sharpen: 0.22, contrast: 0.28, black: 0.014, sat: 1.10, warm: [1.018, 1.0, 0.972] },
+ noritsu: { name: 'Noritsu', sharpen: 0.10, contrast: -0.16, black: -0.010, sat: 0.95, warm: [1.0, 1.0, 1.005] },
 };
 const LR = 0.2126, LG = 0.7152, LB = 0.0722;
 
@@ -224,6 +224,11 @@ function develop(rgba, w, h, bodyKey, stockKey, opts) {
     for (let i = 0; i < N; i++) { let t = (rad[i] - 0.45) / 0.55; t = t < 0 ? 0 : t > 1 ? 1 : t; mk[i] = t * t * cam.corner_soft; }
     for (const C of [R, G, B]) { const s = blur(C, w, h, ss); for (let i = 0; i < N; i++) C[i] = C[i] * (1 - mk[i]) + s[i] * mk[i]; }
   }
+  // 4b. softness: a scanned 35mm frame resolves far less than a phone file, and many frames carry
+  // a little diffusion (filters, dirty/old lenses, scan glow). sigma in fractions of the long edge.
+  const SOFT = [[0, 0], [0.0006, 0], [0.0013, 0.10], [0.0021, 0.26]], [ss, sg] = SOFT[o.soft == null ? 2 : o.soft];
+  if (ss) { R = blur(R, w, h, big * ss); G = blur(G, w, h, big * ss); B = blur(B, w, h, big * ss); }
+  if (sg) for (const C of [R, G, B]) { const b = blur(C, w, h, big * 0.010); for (let i = 0; i < N; i++) C[i] = C[i] * (1 - sg) + b[i] * sg; }
   // 5. halation + bloom
   const [hs, hsig, hcol] = cam.halation;
   if (hs > 0) {

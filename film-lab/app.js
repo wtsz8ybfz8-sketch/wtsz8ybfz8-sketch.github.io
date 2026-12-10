@@ -3,7 +3,7 @@ const E = FilmEngine, BODIES = E.BODIES, STOCKS = E.STOCKS;
 const MAX_EDGE = 4032;            // iPhone 12MP width; Safari caps a canvas at 16.7MP
 const $ = (s) => document.querySelector(s);
 const pick = $('#pick'), status = $('#status'), results = $('#results');
-const st = { body: 'contax_t2', stock: 'portra400', scanner: 'frontier', push: 0, border: 'none', frame: 'original', flash: 'auto', date: 'off', dust: 'off', leak: 'off' };
+const st = { body: 'contax_t2', stock: 'portra400', scanner: 'frontier', push: 0, border: 'none', frame: 'original', flash: 'auto', soft: 2, date: 'off', dust: 'off', leak: 'off' };
 try { Object.assign(st, JSON.parse(localStorage.getItem('filmlab2') || '{}')); } catch {}
 if (!BODIES[st.body]) st.body = 'contax_t2';
 if (!STOCKS[st.stock]) st.stock = BODIES[st.body].stock;
@@ -11,7 +11,7 @@ let files = [], meta = [], outputs = [], jid = 0;
 const worker = new Worker('worker.js'), jobs = new Map();
 worker.onmessage = (e) => { const j = jobs.get(e.data.id); jobs.delete(e.data.id); e.data.error ? j.no(new Error(e.data.error)) : j.ok(e.data); };
 const run = (fr, seed, stock) => new Promise((ok, no) => { const id = ++jid; jobs.set(id, { ok, no });
-  worker.postMessage({ id, pixels: fr.pixels, w: fr.w, h: fr.h, body: st.body, stock: stock || st.stock, opts: { ...fr.opts, seed, scanner: st.scanner, push: st.push, flash: st.flash } }, [fr.pixels.buffer]); });
+  worker.postMessage({ id, pixels: fr.pixels, w: fr.w, h: fr.h, body: st.body, stock: stock || st.stock, opts: { ...fr.opts, seed, scanner: st.scanner, push: st.push, flash: st.flash, soft: st.soft } }, [fr.pixels.buffer]); });
 const save = () => { try { localStorage.setItem('filmlab2', JSON.stringify(st)); } catch {} };
 const okStock = (b, s) => !BODIES[b].stocks || BODIES[b].stocks.includes(s);
 
@@ -140,7 +140,7 @@ function mulberry(a) { return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t =
 function seg(id, items, key) {
   $(id).innerHTML = items.map(([v, l]) => `<button type="button" data-v="${v}" aria-pressed="${String(st[key]) === String(v)}">${l}</button>`).join('');
   $(id).onclick = (e) => { const b = e.target.closest('button'); if (!b) return;
-    st[key] = key === 'push' ? +b.dataset.v : b.dataset.v; save(); seg(id, items, key); preview(); if (!['border', 'date', 'dust', 'leak'].includes(key)) thumbs(); };
+    st[key] = (key === 'push' || key === 'soft') ? +b.dataset.v : b.dataset.v; save(); seg(id, items, key); preview(); if (!['border', 'date', 'dust', 'leak'].includes(key)) thumbs(); };
 }
 function drawBodies() {
   $('#bodies').innerHTML = Object.entries(BODIES).map(([k, b]) => `<button type="button" class="body" data-k="${k}" aria-pressed="${k === st.body}"><b>${b.name}</b><small>${b.kind}</small></button>`).join('');
@@ -183,6 +183,7 @@ pick.addEventListener('change', async () => {
   drawBodies(); thumbs(); preview();
 });
 seg('#scan', [['lab', 'As calibrated'], ['frontier', 'Frontier'], ['noritsu', 'Noritsu']], 'scanner');
+seg('#soft', [[0, 'Sharp'], [1, 'Light'], [2, 'Film'], [3, 'Dreamy']], 'soft');
 seg('#push', [[-1, '−1'], [0, 'Box speed'], [1, '+1'], [2, '+2']], 'push');
 seg('#flash', [['auto', 'Camera default'], ['off', 'Off'], ['on', 'Flash on']], 'flash');
 seg('#date', [['off', 'Off'], ['on', 'On']], 'date');
