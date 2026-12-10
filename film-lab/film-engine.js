@@ -53,7 +53,7 @@ const STOCKS = {
   hues: [[140, 50, 16, 0.80, 0.01], [250, 40, -12, 0.72, 0.02], [55, 30, -2, 0.94, 0.015], [25, 25, -6, 0.88, 0]],
   halation: [0.06, 0.004, [1, 0.45, 0.15]], adjacency: 0.12, grain: { um: 10, amp: 0.020, chroma: 0.30, coarse: 0.30 }, mono: null },
  gold: { hlDesat: 0.2, name: 'Kodak Gold (flash-scan tuned)', short: 'Gold', edge: 'KODAK GOLD 200', iso: 400, exposure_ev: 0.35, wb: [0.97, 1, 0.97],
-  lo: [0.012, 0.012, 0.008], hi: [0.885, 0.900, 0.860], mid: [0.03, -0.06, 0.06], k_lo: 0.85, k_hi: 0.50, sat: 1.05,
+  lo: [0.012, 0.012, 0.008], hi: [0.960, 0.950, 0.905], mid: [0.03, -0.06, 0.06], k_lo: 0.85, k_hi: 0.50, sat: 1.05,
   hues: [[95, 30, 0, 1.12, 0], [55, 35, 6, 0.86, 0], [180, 40, 0, 0.92, 0]],
   halation: [0.08, 0.004, [1, 0.45, 0.12]], adjacency: 0.2, grain: { um: 14, amp: 0.028, chroma: 0.40, coarse: 0.40 }, mono: null },
  ektar100: { hlDesat: 0.10, name: 'Kodak Ektar 100', short: 'Ektar 100', edge: 'KODAK EKTAR 100', iso: 100, exposure_ev: 0.2, wb: [1.01, 1, 0.98],
@@ -70,7 +70,7 @@ const STOCKS = {
   halation: [0.11, 0.004, [1, 0.40, 0.10]], adjacency: 0.12, grain: { um: 14, amp: 0.030, chroma: 0.38, coarse: 0.38 }, mono: null },
  trix400: { hlDesat: 0, name: 'Kodak Tri-X 400', short: 'Tri-X 400', edge: 'KODAK TRI-X 400', iso: 400, exposure_ev: 0, wb: [1, 1, 1],
   lo: [0.040, 0.040, 0.040], hi: [0.950, 0.950, 0.950], mid: [0, 0, 0], k_lo: 0.88, k_hi: 0.60, sat: 0, hues: [],
-  halation: [0.05, 0.004, [1, 1, 1]], adjacency: 0.28, grain: { um: 22, amp: 0.058, chroma: 0, coarse: 0.55 }, mono: [0.30, 0.55, 0.15] },
+  halation: [0.05, 0.004, [1, 1, 1]], adjacency: 0.28, grain: { um: 22, amp: 0.058, chroma: 0, coarse: 0.55 }, mono: [0.38, 0.50, 0.12] },
  hp5: { hlDesat: 0, name: 'Ilford HP5 Plus', short: 'HP5 Plus', edge: 'ILFORD HP5 PLUS', iso: 400, exposure_ev: 0, wb: [1, 1, 1],
   lo: [0.045, 0.045, 0.045], hi: [0.955, 0.955, 0.955], mid: [0, 0, 0], k_lo: 0.78, k_hi: 0.55, sat: 0, hues: [],
   halation: [0.05, 0.004, [1, 1, 1]], adjacency: 0.25, grain: { um: 20, amp: 0.050, chroma: 0, coarse: 0.50 }, mono: [0.30, 0.56, 0.14] },
@@ -98,6 +98,30 @@ function inv3(m) {
   return [[A / det, -(b * i - c * h) / det, (b * f - c * e) / det], [B / det, (a * i - c * g) / det, -(a * f - c * d) / det], [C / det, -(a * h - b * g) / det, (a * e - b * d) / det]];
 }
 const M1i = inv3(M1), M2i = inv3(M2);
+// Display P3 -> linear sRGB (Bradford-adapted, shared D65 white); P3S rows sum to 1, so neutrals stay neutral
+const P3S = [[1.2249401, -0.2249401, 0], [-0.0420569, 1.0420569, 0], [-0.0196376, -0.0786361, 1.0982735]], SP3 = inv3(P3S);
+const sstep = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+function urand(seed) { let a = seed >>> 0; return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+// date back: quartz LED imprint as a 7-segment coverage mask at the bottom right of the frame
+const SEG7 = { 0: 'abcdef', 1: 'bc', 2: 'abdeg', 3: 'abcdg', 4: 'bcfg', 5: 'acdfg', 6: 'acdefg', 7: 'abc', 8: 'abcdefg', 9: 'abcdfg' };
+function dateMask(text, w, h, big) {
+  const m = new Float32Array(w * h), Hd = big * 0.034, Wd = Hd * 0.56, t = Hd * 0.15, gap = Hd * 0.3;
+  const rect = (a, b, c, d) => { const x0 = Math.max(0, Math.floor(a)), x1 = Math.min(w, Math.ceil(a + c)), y0 = Math.max(0, Math.floor(b)), y1 = Math.min(h, Math.ceil(b + d));
+    for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) m[y * w + x] = 1; };
+  let total = 0; for (const ch of text) total += ch === ' ' ? Wd * 0.55 : ch === "'" ? t * 1.6 + gap : Wd + gap;
+  let x = w - big * 0.04 - total; const y0 = h - big * 0.035 - Hd;
+  for (const ch of text) {
+    if (ch === ' ') { x += Wd * 0.55; continue; }
+    if (ch === "'") { rect(x, y0, t * 1.1, Hd * 0.3); x += t * 1.6 + gap; continue; }
+    for (const sg of SEG7[ch] || '') {
+      if (sg === 'a') rect(x + t * 0.5, y0, Wd - t, t); if (sg === 'd') rect(x + t * 0.5, y0 + Hd - t, Wd - t, t); if (sg === 'g') rect(x + t * 0.5, y0 + Hd / 2 - t / 2, Wd - t, t);
+      if (sg === 'b') rect(x + Wd - t, y0 + t * 0.5, t, Hd / 2 - t * 0.5); if (sg === 'c') rect(x + Wd - t, y0 + Hd / 2, t, Hd / 2 - t * 0.5);
+      if (sg === 'f') rect(x, y0 + t * 0.5, t, Hd / 2 - t * 0.5); if (sg === 'e') rect(x, y0 + Hd / 2, t, Hd / 2 - t * 0.5);
+    }
+    x += Wd + gap;
+  }
+  return m;
+}
 
 // ---- gaussian blur, scipy-compatible (truncate 4, mode reflect)
 function kernel(s) {
@@ -162,7 +186,8 @@ function develop(rgba, w, h, bodyKey, stockKey, opts) {
   const W = o.W || w, H = o.H || h, ox = o.ox || 0, oy = o.oy || 0, N = w * h;
   const big = Math.max(W, H), pxum = big / (cam.frame_mm * 1000);
   let R = new Float32Array(N), G = new Float32Array(N), B = new Float32Array(N);
-  const hl = new Float32Array(N), rad = new Float32Array(N);
+  let hl = new Float32Array(N), rad = new Float32Array(N);
+  const p3 = !!o.p3;
   const cx = (W - 1) / 2, cy = (H - 1) / 2, ax = W / big, ay = H / big, nrm = Math.hypot(ax, ay);
   for (let y = 0, i = 0; y < h; y++) {
     const dy = ((y + oy - cy) / cy) * ay;
@@ -170,14 +195,15 @@ function develop(rgba, w, h, bodyKey, stockKey, opts) {
       const dx = ((x + ox - cx) / cx) * ax;
       rad[i] = Math.sqrt(dx * dx + dy * dy) / nrm;
       let r = S2L[rgba[i * 4]], g = S2L[rgba[i * 4 + 1]], b = S2L[rgba[i * 4 + 2]];
-      // 1. highlight headroom, 2. stock white balance
-      const L = r * LR + g * LG + b * LB; let t = (L - 0.8) / 0.2; t = t < 0 ? 0 : t > 1 ? 1 : t; t *= t; hl[i] = t;
+      if (p3) { const r2 = P3S[0][0] * r + P3S[0][1] * g + P3S[0][2] * b, g2 = P3S[1][0] * r + P3S[1][1] * g + P3S[1][2] * b; b = P3S[2][0] * r + P3S[2][1] * g + P3S[2][2] * b; r = r2; g = g2; }   // out-of-gamut values stay: the curve decides
+      // 1. highlight headroom (triggered by the brightest channel, as emulsion layers are), 2. stock white balance
+      const L = Math.max(r, 0.85 * g, 0.7 * b); let t = (L - 0.8) / 0.2; t = t < 0 ? 0 : t > 1 ? 1 : t; t *= t; hl[i] = t;
       const m = 1 + 2 * t;
       R[i] = r * m * cam.wb[0]; G[i] = g * m * cam.wb[1]; B[i] = b * m * cam.wb[2];
     }
   }
   // 3. exposure
-  let ev = cam.exposure_ev + push, flash = false; const fx = cam.fixed_exposure;
+  let ev = cam.exposure_ev - 0.4 * push + (o.evTrim || 0), flash = false; const fx = cam.fixed_exposure;   // push = shot a stop faster than box speed (darker negative), pull = slower
   if (fx && o.ev100 != null) {
     const camEv = Math.log2(fx.f * fx.f / fx.t) - Math.log2(cam.iso / 100);
     const d = Math.max(-4, Math.min(3, o.ev100 - camEv));
@@ -187,8 +213,9 @@ function develop(rgba, w, h, bodyKey, stockKey, opts) {
   if (cam.flash === 'always') {
     const amb = Math.pow(2, -cam.ambient_drop);
     for (let i = 0; i < N; i++) {
-      let fall = 1 - Math.pow(rad[i], 1.3); fall = fall < 0 ? 0 : fall > 1 ? 1 : fall; fall = Math.pow(fall, 1.5);
-      const m = (amb + (1 - amb) * fall) * (1 + 1.5 * hl[i] * fall);
+      const beam = 1 - 0.25 * rad[i] * rad[i], Lm = R[i] * LR + G[i] * LG + B[i] * LB;   // wide beam; near/bright surfaces catch more of it
+      const bounce = Math.min(1, Math.pow(Lm > 0 ? Lm : 0, 0.55) / 0.6), fall = beam * bounce;
+      const m = (amb + (1 - amb) * fall) * (1 + 1.5 * hl[i] * beam);
       R[i] *= m; G[i] *= m; B[i] *= m;
     }
     log.flash = 'direct';
@@ -229,12 +256,25 @@ function develop(rgba, w, h, bodyKey, stockKey, opts) {
   const SOFT = [[0, 0], [0.0006, 0], [0.0013, 0.10], [0.0021, 0.26]], [ss, sg] = SOFT[o.soft == null ? 2 : o.soft];
   if (ss) { R = blur(R, w, h, big * ss); G = blur(G, w, h, big * ss); B = blur(B, w, h, big * ss); }
   if (sg) for (const C of [R, G, B]) { const b = blur(C, w, h, big * 0.010); for (let i = 0; i < N; i++) C[i] = C[i] * (1 - sg) + b[i] * sg; }
+  // 4c. exposures that happen inside the camera, on the film itself (no lens, so after the lens steps):
+  // a light leak and the date-back LED. Both go in as linear exposure, so they ride the curve, halate and get grain.
+  if (o.leak) {
+    const u = urand((o.seed || 1) ^ 0x1eaf), side = u() < 0.5, cxL = side ? 0 : w, cyL = h * (0.1 + 0.6 * u()), sc = 0.5 * big;
+    for (let y = 0, i = 0; y < h; y++) for (let x = 0; x < w; x++, i++) {
+      const dd = Math.hypot(x - cxL, (y - cyL) * 0.55) / sc, g = dd >= 1 ? 0 : Math.pow(1 - dd, 1.7) * 0.55;
+      if (g > 0) { R[i] += g; G[i] += g * 0.28; B[i] += g * 0.05; }
+    }
+  }
+  if (o.dateText) {
+    const dm = dateMask(o.dateText, w, h, big), blurred = blur(dm, w, h, Math.max(0.5, big * 0.0004));
+    for (let i = 0; i < N; i++) { const v = 3.0 * blurred[i]; if (v > 0) { R[i] += v; G[i] += v * 0.30; B[i] += v * 0.04; } }
+  }
   // 5. halation + bloom
   const [hs, hsig, hcol] = cam.halation;
   if (hs > 0) {
     const src = new Float32Array(N);
-    for (let i = 0; i < N; i++) { const v = R[i] * LR + G[i] * LG + B[i] * LB - 0.9; src[i] = v > 0 ? v : 0; }
-    const halo = blur(src, w, h, big * hsig);
+    for (let i = 0; i < N; i++) { const v = Math.max(R[i], 0.85 * G[i], 0.7 * B[i]) - 0.9; src[i] = v > 0 ? v : 0; }   // a red-only neon halates too
+    const halo = blur(src, w, h, hsig * 36000 * pxum);   // sigma in microns on the film (0.004 x 36 mm = 144 um), so 6x6 halates tighter than 35mm
     for (let i = 0; i < N; i++) { const v = hs * halo[i]; R[i] += v * hcol[0]; G[i] += v * hcol[1]; B[i] += v * hcol[2]; }
   }
   if (cam.bloom) {
@@ -249,12 +289,30 @@ function develop(rgba, w, h, bodyKey, stockKey, opts) {
     const sa = Math.max(0.6, 40 * pxum), a = cam.adjacency;
     for (const C of [R, G, B]) { const b = blur(C, w, h, sa); for (let i = 0; i < N; i++) { const v = C[i] > 1e-5 ? C[i] : 1e-5, m = b[i] > 1e-5 ? b[i] : 1e-5; C[i] = v * Math.pow(v / m, a); } }
   }
+  hl = null; // no longer needed: free it before the grain fields are made
+  // 5c. grain fields, generated here and applied in density space inside the film loop below.
+  // C-41 layer order: blue (yellow dye) is the fastest, coarsest layer; red the finest.
+  const gr = Object.assign({}, cam.grain), rnd = rng(o.seed || 1);
+  gr.amp *= Math.max(0.5, 1 + 0.28 * push); gr.um *= Math.max(0.5, 1 + 0.18 * push);   // pushed film clumps, pulled film is finer
+  const sig = Math.max(0.35, gr.um * pxum * 0.5);   // sub-pixel grain can not be drawn; 0.35 px keeps 6x6 finer than 35mm at export size
+  const normStd = (f) => { let m = 0, q = 0; for (let i = 0; i < N; i++) { m += f[i]; q += f[i] * f[i]; } m /= N; const sd = Math.sqrt(Math.max(0, q / N - m * m)) + 1e-6; for (let i = 0; i < N; i++) f[i] /= sd; return f; };
+  const field = (s2) => { const n = new Float32Array(N); for (let i = 0; i < N; i++) n[i] = rnd(); return normStd(gauss(n, w, h, s2)); };
+  const CH_AMP = [0.85, 1.0, 1.30], CH_SIG = [1.0, 1.0, 1.25], gnoise = [];
+  { const base = field(sig); { const c2 = field(sig * 2.5); for (let i = 0; i < N; i++) base[i] += gr.coarse * c2[i]; } normStd(base);
+    if (cam.mono) gnoise.push(base, base, base);
+    else for (let c = 0; c < 3; c++) { const f = field(sig * CH_SIG[c]), n = new Float32Array(N), ca = CH_AMP[c]; for (let i = 0; i < N; i++) n[i] = ((1 - gr.chroma) * base[i] + gr.chroma * f[i]) * ca; gnoise.push(n); } }
+  rad = null;
   // 6. film response, 7. hue signature (OKLCh)
-  const lo = cam.lo, hi = cam.hi, mid = cam.mid, klo = cam.k_lo, khi = cam.k_hi, mono = cam.mono, sat = cam.sat, hues = cam.hues;
+  // push development: more contrast, slight colour crossover (cooler shadows, warmer mids)
+  const pushK = 1 + 0.14 * push, lo = cam.lo.slice(), mid = cam.mid.slice();
+  if (push > 0) { lo[0] = Math.max(lo[0] * 0.5, lo[0] - 0.004 * push); lo[2] += 0.004 * push; mid[0] += 0.015 * push; mid[2] -= 0.02 * push; }
+  const hi = cam.hi, klo = cam.k_lo * pushK, khi = cam.k_hi * pushK, mono = cam.mono, sat = cam.sat, hues = cam.hues;
+  const GK = 5.0, XT = 0.03;   // spectral crosstalk: each layer also sees ~3% of the other two, so narrow-band emitters roll off instead of clipping pure
   const curve = (v, c) => { const sc = Math.log2((v < 1e-5 ? 1e-5 : v) / 0.18) - mid[c]; const k = sc < 0 ? klo : khi; return lo[c] + (hi[c] - lo[c]) / (1 + Math.exp(-k * sc * 1.6)); };
   const cl = (v) => v < 0 ? 0 : v > 1 ? 1 : v;
   for (let i = 0; i < N; i++) {
     let r = R[i], g = G[i], b = B[i];
+    { const r0 = r, g0 = g, b0 = b; r = (1 - 2 * XT) * r0 + XT * (g0 + b0); g = (1 - 2 * XT) * g0 + XT * (r0 + b0); b = (1 - 2 * XT) * b0 + XT * (r0 + g0); }
     if (mono) { r = g = b = r * mono[0] + g * mono[1] + b * mono[2]; }
     else { const Y = r * LR + g * LG + b * LB; r = Y + (r - Y) * sat; g = Y + (g - Y) * sat; b = Y + (b - Y) * sat; }
     r = s2l(cl(curve(r, 0))); g = s2l(cl(curve(g, 1))); b = s2l(cl(curve(b, 2)));
@@ -273,7 +331,15 @@ function develop(rgba, w, h, bodyKey, stockKey, opts) {
       let a1 = M2i[0][0] * L + M2i[0][1] * A + M2i[0][2] * Bb, a2 = M2i[1][0] * L + M2i[1][1] * A + M2i[1][2] * Bb, a3 = M2i[2][0] * L + M2i[2][1] * A + M2i[2][2] * Bb;
       a1 = a1 * a1 * a1; a2 = a2 * a2 * a2; a3 = a3 * a3 * a3;
       r = M1i[0][0] * a1 + M1i[0][1] * a2 + M1i[0][2] * a3; g = M1i[1][0] * a1 + M1i[1][1] * a2 + M1i[1][2] * a3; b = M1i[2][0] * a1 + M1i[2][1] * a2 + M1i[2][2] * a3;
-      r = r < 0 ? 0 : r; g = g < 0 ? 0 : g; b = b < 0 ? 0 : b;
+      { const mn = Math.min(r, g, b), Yl = r * LR + g * LG + b * LB, fl = 0.03 * Yl; // soft gamut floor: dye layers never reach zero light, so the weakest channel is held at 3% of luminance by pulling chroma in (continuous at the threshold)
+        if (Yl > 0 && mn < fl) { const k = (Yl - fl) / (Yl - mn); r = Yl + (r - Yl) * k; g = Yl + (g - Yl) * k; b = Yl + (b - Yl) * k; }
+        if (r < 0) r = 0; if (g < 0) g = 0; if (b < 0) b = 0; }
+    }
+    { // grain: multiplicative in linear scan light (= additive in optical density), peaking in the upper mids,
+      // fading toward Dmin blacks and Dmax highlights but never to zero
+      const Yd = l2s(r * LR + g * LG + b * LB), bell = Math.exp(-0.5 * ((Yd - 0.70) / 0.22) ** 2) * (1 - sstep(0.93, 1, Yd)) * sstep(0, 0.12, Yd);
+      const a = gr.amp * GK * (0.12 + 0.88 * bell);
+      r *= Math.exp(a * gnoise[0][i]); g *= Math.exp(a * gnoise[1][i]); b *= Math.exp(a * gnoise[2][i]);
     }
     r = l2s(r); g = l2s(g); b = l2s(b);
     if (cam.hlDesat) { // dye density saturates: highlights lose chroma on the shoulder
@@ -282,16 +348,6 @@ function develop(rgba, w, h, bodyKey, stockKey, opts) {
     }
     R[i] = r; G[i] = g; B[i] = b;
   }
-  // 8. grain sized to the 35mm frame
-  const gr = Object.assign({}, cam.grain, { amp: cam.grain.amp * (1 + 0.4 * Math.max(0, -push)) }), rnd = rng(o.seed || 1), sig = Math.max(0.5, gr.um * pxum * 0.5);
-  const field = (s) => { const n = new Float32Array(N); for (let i = 0; i < N; i++) n[i] = rnd(); const f = gauss(n, w, h, s); return normStd(f); };
-  const normStd = (f) => { let m = 0, q = 0; for (let i = 0; i < N; i++) { m += f[i]; q += f[i] * f[i]; } m /= N; const sd = Math.sqrt(Math.max(0, q / N - m * m)) + 1e-6; for (let i = 0; i < N; i++) f[i] /= sd; return f; };
-  let base = field(sig); { const c2 = field(sig * 2.5); for (let i = 0; i < N; i++) base[i] += gr.coarse * c2[i]; } base = normStd(base);
-  const amp = new Float32Array(N);
-  for (let i = 0; i < N; i++) { const Y = R[i] * LR + G[i] * LG + B[i] * LB; const p = Y * (1 - Y); const dk = 0.25 - Y; amp[i] = gr.amp * (0.35 + 2.6 * Math.pow(p > 0 ? p : 0, 0.8) + 0.25 * (dk < 0 ? 0 : dk > 1 ? 1 : dk) * 4); }
-  if (gr.chroma > 0) {
-    for (const C of [R, G, B]) { const f = field(sig); for (let i = 0; i < N; i++) C[i] += amp[i] * ((1 - gr.chroma) * base[i] + gr.chroma * f[i]); }
-  } else { for (let i = 0; i < N; i++) { const v = amp[i] * base[i]; R[i] += v; G[i] += v; B[i] += v; } }
   // 9. lab scan rendition
   if (scan.contrast !== undefined) {
     const k = 1 / (1 - scan.black), [wr, wg, wb] = scan.warm;
@@ -310,7 +366,14 @@ function develop(rgba, w, h, bodyKey, stockKey, opts) {
     for (let i = 0; i < N; i++) { const d = scan.sharpen * (Y[i] - bl[i]); R[i] += d; G[i] += d; B[i] += d; }
   }
   const out = new Uint8ClampedArray(N * 4);
-  for (let i = 0; i < N; i++) { out[i * 4] = R[i] * 255; out[i * 4 + 1] = G[i] * 255; out[i * 4 + 2] = B[i] * 255; out[i * 4 + 3] = 255; }
+  for (let i = 0; i < N; i++) {
+    let r = R[i], g = G[i], b = B[i];
+    if (p3) { // back to Display P3 numbers, so the original's P3 profile can be re-attached on export
+      const lr = s2l(r), lg = s2l(g), lb = s2l(b);
+      r = l2s(SP3[0][0] * lr + SP3[0][1] * lg + SP3[0][2] * lb); g = l2s(SP3[1][0] * lr + SP3[1][1] * lg + SP3[1][2] * lb); b = l2s(SP3[2][0] * lr + SP3[2][1] * lg + SP3[2][2] * lb);
+    }
+    out[i * 4] = r * 255; out[i * 4 + 1] = g * 255; out[i * 4 + 2] = b * 255; out[i * 4 + 3] = 255;
+  }
   return { pixels: out, log };
 }
 

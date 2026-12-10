@@ -3,8 +3,8 @@ const E = FilmEngine, BODIES = E.BODIES, STOCKS = E.STOCKS;
 const MAX_EDGE = 4032;            // iPhone 12MP width; Safari caps a canvas at 16.7MP
 const $ = (s) => document.querySelector(s);
 const pick = $('#pick'), status = $('#status'), results = $('#results');
-const st = { body: 'contax_t2', stock: 'portra400', scanner: 'frontier', push: 0, border: 'none', frame: 'original', flash: 'auto', soft: 2, date: 'off', dust: 'off', leak: 'off' };
-try { Object.assign(st, JSON.parse(localStorage.getItem('filmlab2') || '{}')); } catch {}
+const st = { body: 'contax_t2', stock: 'portra400', scanner: 'frontier', push: 0, border: 'none', frame: 'camera', flash: 'auto', soft: 2, date: 'off', dust: 'off', leak: 'off' };
+try { Object.assign(st, JSON.parse(localStorage.getItem('filmlab3') || '{}')); } catch {}
 if (!BODIES[st.body]) st.body = 'contax_t2';
 if (!STOCKS[st.stock]) st.stock = BODIES[st.body].stock;
 let files = [], meta = [], outputs = [], jid = 0;
@@ -12,12 +12,12 @@ const worker = new Worker('worker.js'), jobs = new Map();
 worker.onmessage = (e) => { const j = jobs.get(e.data.id); jobs.delete(e.data.id); e.data.error ? j.no(new Error(e.data.error)) : j.ok(e.data); };
 const run = (fr, seed, stock) => new Promise((ok, no) => { const id = ++jid; jobs.set(id, { ok, no });
   worker.postMessage({ id, pixels: fr.pixels, w: fr.w, h: fr.h, body: st.body, stock: stock || st.stock, opts: { ...fr.opts, seed, scanner: st.scanner, push: st.push, flash: st.flash, soft: st.soft } }, [fr.pixels.buffer]); });
-const save = () => { try { localStorage.setItem('filmlab2', JSON.stringify(st)); } catch {} };
+const save = () => { try { localStorage.setItem('filmlab3', JSON.stringify(st)); } catch {} };
 const okStock = (b, s) => !BODIES[b].stocks || BODIES[b].stocks.includes(s);
 
 // ---- JPEG metadata: EXIF exposure (FunSaver's fixed shutter), the EXIF block to keep, P3 profile
 function readMeta(buf) {
-  const v = new DataView(buf), m = { ev100: null, app1: null, p3: false };
+  const v = new DataView(buf), m = { ev100: null, app1: null, p3: false, icc: [] };
   if (v.byteLength < 4 || v.getUint16(0) !== 0xFFD8) return m;
   let p = 2;
   while (p + 4 < v.byteLength) {
@@ -25,7 +25,7 @@ function readMeta(buf) {
     const mk = v.getUint8(p + 1), len = v.getUint16(p + 2);
     if (mk === 0xDA) break;
     if (mk === 0xE1 && v.getUint32(p + 4) === 0x45786966 && !m.app1) { m.app1 = new Uint8Array(buf.slice(p, p + 2 + len)); m.ev100 = exifEv(v, p + 10); }
-    if (mk === 0xE2) { const s = new Uint8Array(buf, p + 4, len - 2); m.p3 = m.p3 || hasP3(s); }
+    if (mk === 0xE2) { const s = new Uint8Array(buf, p + 4, len - 2); m.p3 = m.p3 || hasP3(s); if (String.fromCharCode(...s.subarray(0, 11)) === 'ICC_PROFILE') m.icc.push(new Uint8Array(buf.slice(p, p + 2 + len))); }
     p += 2 + len;
   }
   return m;
@@ -47,12 +47,15 @@ function exifUpright(app1) {
     for (let i = 0; i < n; i++) { const e = ifd + 2 + i * 12; if (v.getUint16(e, le) === 0x0112) v.setUint16(e + 8, 1, le); } } catch {}
   return b;
 }
-async function withExif(blob, app1) {
-  if (!app1) return blob;
+// every JPEG we hand out (preview, thumbnails, export) carries the source's colour profile when the pixels are Display P3,
+// so the wide-gamut numbers the engine wrote are read as P3 and not as sRGB. Exports also keep the original EXIF.
+async function jpeg(canvas, q, i, full) {
+  const blob = await new Promise((ok) => canvas.toBlob(ok, 'image/jpeg', q)), m = meta[i];
+  const parts = []; if (full && m.app1) parts.push(exifUpright(m.app1)); if (m.p3 && m.icc.length) parts.push(...m.icc);
+  if (!parts.length) return blob;
   const j = new Uint8Array(await blob.arrayBuffer());
-  return new Blob([j.subarray(0, 2), exifUpright(app1), j.subarray(2)], { type: 'image/jpeg' });
+  return new Blob([j.subarray(0, 2), ...parts, j.subarray(2)], { type: 'image/jpeg' });
 }
-
 // ---- read a photo into the camera's frame (3:2 or 6x6) at a given long edge
 let firstBmp = null;
 async function frameOf(i, edge) {
@@ -67,38 +70,31 @@ async function frameOf(i, edge) {
   let d; try { d = ctx.getImageData(0, 0, f.w, f.h, { colorSpace: cs }); } catch { d = ctx.getImageData(0, 0, f.w, f.h); }
   if (i !== 0 && bmp.close) bmp.close();
   c.width = c.height = 0;
-  return { pixels: d.data, w: f.w, h: f.h, opts: { W, H, ox: f.ox, oy: f.oy, ev100: meta[i].ev100 } };
+  return { pixels: d.data, w: f.w, h: f.h, opts: { W, H, ox: f.ox, oy: f.oy, ev100: meta[i].ev100, p3: meta[i].p3, leak: st.leak === 'on', dateText: st.date === 'on' ? stamp(files[i].lastModified) : null } };
 }
-const blobOf = (c, q) => new Promise((ok) => c.toBlob(ok, 'image/jpeg', q));
+const blobOf = (c, q) => new Promise((ok) => c.toBlob(ok, 'image/jpeg', q));   // untagged: only for the sRGB 'before' picture
+const stamp = (ms) => { const d = new Date(ms); return `'${String(d.getFullYear()).slice(2)}  ${d.getMonth() + 1}  ${d.getDate()}`; };
 
-// ---- camera extras drawn on the developed frame: light leak, dust and scratches, date-back stamp
-function extras(c, n) {
+// ---- scanner dust and emulsion scratches, drawn after the border is composited so they cross the rebate too.
+// Light leak and the date-back imprint are exposed on the film itself, so they live in the engine (before the curve).
+function finish(c, n) {
+  if (st.dust !== 'on') return c;
   const x = c.getContext('2d'), w = c.width, h = c.height, big = Math.max(w, h), rnd = mulberry(n * 977 + w);
-  if (st.leak === 'on') {
-    const left = rnd() < 0.5, g = x.createLinearGradient(left ? 0 : w, 0, left ? w * 0.38 : w * 0.62, h * 0.25);
-    g.addColorStop(0, 'rgba(255,92,28,.62)'); g.addColorStop(0.45, 'rgba(255,150,40,.22)'); g.addColorStop(1, 'rgba(255,170,60,0)');
-    x.save(); x.globalCompositeOperation = 'screen'; x.fillStyle = g; x.fillRect(0, 0, w, h); x.restore();
+  x.save(); x.globalAlpha = 0.8; x.fillStyle = '#f3efe6';
+  for (let i = 0; i < 70; i++) { const r = big * (0.0003 + rnd() * rnd() * 0.0016); x.beginPath(); x.arc(rnd() * w, rnd() * h, r, 0, 6.283); x.fill(); }
+  x.lineWidth = Math.max(1, big * 0.0005);
+  for (let i = 0; i < 4; i++) { // emulsion scratches pick up the dye layer they cut: cyan or magenta
+    x.strokeStyle = rnd() < 0.5 ? 'rgba(120,235,255,.6)' : 'rgba(255,120,220,.55)';
+    let px = rnd() * w, py = rnd() * h; x.beginPath(); x.moveTo(px, py);
+    for (let k = 0; k < 6; k++) { px += (rnd() - 0.5) * big * 0.012; py += (rnd() - 0.2) * big * 0.02; x.lineTo(px, py); } x.stroke();
   }
-  if (st.dust === 'on') {
-    x.save(); x.globalAlpha = 0.8; x.fillStyle = '#f3efe6';
-    for (let i = 0; i < 70; i++) { const r = big * (0.0003 + rnd() * rnd() * 0.0016); x.beginPath(); x.arc(rnd() * w, rnd() * h, r, 0, 6.283); x.fill(); }
-    x.strokeStyle = 'rgba(243,239,230,.55)'; x.lineWidth = Math.max(1, big * 0.0005);
-    for (let i = 0; i < 4; i++) { let px = rnd() * w, py = rnd() * h; x.beginPath(); x.moveTo(px, py);
-      for (let k = 0; k < 6; k++) { px += (rnd() - 0.5) * big * 0.012; py += (rnd() - 0.2) * big * 0.02; x.lineTo(px, py); } x.stroke(); }
-    x.restore();
-  }
-  if (st.date === 'on') { // orange date-back imprint, bottom right, as on compacts with a data back
-    const d = new Date(files[Math.min(n, files.length - 1)].lastModified), t = `'${String(d.getFullYear()).slice(2)}  ${d.getMonth() + 1}  ${d.getDate()}`;
-    const fs = Math.round(big * 0.032); x.save(); x.font = `700 ${fs}px "Courier New", monospace`; x.textAlign = 'right'; x.textBaseline = 'bottom';
-    x.shadowColor = 'rgba(255,110,20,.9)'; x.shadowBlur = fs * 0.5; x.fillStyle = 'rgba(255,128,36,.92)'; x.fillText(t, w - big * 0.04, h - big * 0.035); x.restore();
-  }
+  x.restore(); return c;
 }
 // ---- film borders: filed-out black carrier, full strip with perforations and edge print, or a white print border
 function bordered(r, kind, n) {
   const src = document.createElement('canvas'); src.width = r.w; src.height = r.h;
   src.getContext('2d').putImageData(new ImageData(r.pixels, r.w, r.h), 0, 0);
-  extras(src, n);
-  if (kind === 'none') return src;
+  if (kind === 'none') return finish(src, n);
   const body = BODIES[st.body], stock = STOCKS[st.stock], port = r.h > r.w;
   const L = port ? r.h : r.w, S = port ? r.w : r.h;                 // film runs along the long edge
   const mm = L / body.frame_mm, sq = body.aspect === 1;
@@ -118,6 +114,13 @@ function bordered(r, kind, n) {
       x.fillRect(padL + rnd() * L, padS + S - mm * 0.15 * rnd(), mm * (0.2 + rnd()), mm * 0.2);
     }
   }
+  if (kind === 'black') { // light through the filed-out carrier: orange C-41 mask, or clear B&W base
+    const mono = !!stock.mono, rgb = mono ? '232,232,228' : '255,120,34', a0 = mono ? 0.22 : 0.34, g = mm * 1.1;
+    for (const [gx0, gy0, gx1, gy1, rx, ry, rw, rh] of [[0, padS - g, 0, padS, padL, padS - g, L, g], [0, padS + S + g, 0, padS + S, padL, padS + S, L, g], [padL - g, 0, padL, 0, padL - g, padS, g, S], [padL + L + g, 0, padL + L, 0, padL + L, padS, g, S]]) {
+      const gr = x.createLinearGradient(gx0, gy0, gx1, gy1); gr.addColorStop(0, `rgba(${rgb},0)`); gr.addColorStop(1, `rgba(${rgb},${a0})`);
+      x.fillStyle = gr; x.fillRect(rx, ry, rw, rh);
+    }
+  }
   if (kind === 'strip') {
     const ink = /ILFORD/.test(stock.edge) ? 'rgba(225,225,220,.85)' : /FUJI/.test(stock.edge) ? 'rgba(228,214,120,.85)' : 'rgba(240,160,58,.88)';
     if (!sq) { // 35mm: 4.75 mm perforation pitch; backlit on a scan, so they read light
@@ -125,13 +128,13 @@ function bordered(r, kind, n) {
       for (let k = -1; k < 9; k++) for (const y of [padS - mm * 4.1, padS + S + mm * 2.1]) rr(x, padL + (k + 0.5) * mm * 4.75 - mm, y, mm * 1.98, mm * 2.0, mm * 0.5);
     }
     x.fillStyle = ink; x.font = `700 ${Math.round(mm * 1.25)}px 'Archivo Narrow', sans-serif`; x.textBaseline = 'middle';
-    x.fillText(`${stock.edge}   ${n * 2 + 12}`, padL + mm * 2, sq ? padS - mm * 1.25 : padS - mm * 1.0);
-    x.fillText(`${n * 2 + 12}A  ▸`, padL + L * 0.62, sq ? padS + S + mm * 1.25 : padS + S + mm * 1.0);
+    x.fillText(`${stock.edge}   ${n + 1}`, padL + mm * 2, sq ? padS - mm * 1.25 : padS - mm * 1.0);
+    x.fillText(`${n + 1}A  ▸`, padL + L * 0.62, sq ? padS + S + mm * 1.25 : padS + S + mm * 1.0);
   }
-  if (!port) return c;
+  if (!port) return finish(c, n);
   const o = document.createElement('canvas'); o.width = c.height; o.height = c.width;   // turn it back upright
   const ox = o.getContext('2d'); ox.translate(o.width, 0); ox.rotate(Math.PI / 2); ox.drawImage(c, 0, 0);
-  return o;
+  return finish(o, n);
 }
 function rr(x, a, b, w, h, r) { x.beginPath(); x.roundRect ? x.roundRect(a, b, w, h, r) : x.rect(a, b, w, h); x.fill(); }
 function mulberry(a) { return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
@@ -155,7 +158,7 @@ async function thumbs() {
     if (g !== thumbGen) return;
     const fr = await frameOf(0, 420); const r = await run(fr, E.crc32(files[0].name), k);
     if (g !== thumbGen) return;
-    const img = new Image(); img.alt = ''; img.src = URL.createObjectURL(await blobOf(bordered(r, 'none', 0), 0.8));
+    const img = new Image(); img.alt = ''; img.src = URL.createObjectURL(await jpeg(bordered(r, 'none', 0), 0.8, 0, false));
     $(`#stocks [data-k="${k}"] .pic`)?.replaceChildren(img);
   }
 }
@@ -166,7 +169,7 @@ async function preview() {
   const g = ++prevGen; $('#pv').classList.add('busy');
   const fr = await frameOf(0, 1100); const r = await run(fr, E.crc32(files[0].name + st.body + st.stock));
   if (g !== prevGen) return;
-  $('#pvAfter').src = URL.createObjectURL(await blobOf(bordered(r, st.border, 0), 0.88)); $('#pv').classList.remove('busy');
+  $('#pvAfter').src = URL.createObjectURL(await jpeg(bordered(r, st.border, 0), 0.88, 0, false)); $('#pv').classList.remove('busy');
   $('#pvCap').textContent = `${BODIES[st.body].name} · ${STOCKS[st.stock].name} · ${E.SCANNERS[st.scanner].name} scan${st.push ? ` · ${st.push > 0 ? '+' : '−'}${Math.abs(st.push)} stop` : ''} · hold to compare`;
 }
 
@@ -184,7 +187,7 @@ pick.addEventListener('change', async () => {
 });
 seg('#scan', [['lab', 'As calibrated'], ['frontier', 'Frontier'], ['noritsu', 'Noritsu']], 'scanner');
 seg('#soft', [[0, 'Sharp'], [1, 'Light'], [2, 'Film'], [3, 'Dreamy']], 'soft');
-seg('#push', [[-1, '−1'], [0, 'Box speed'], [1, '+1'], [2, '+2']], 'push');
+seg('#push', [[-1, 'Pull −1'], [0, 'Box speed'], [1, 'Push +1'], [2, 'Push +2']], 'push');
 seg('#flash', [['auto', 'Camera default'], ['off', 'Off'], ['on', 'Flash on']], 'flash');
 seg('#date', [['off', 'Off'], ['on', 'On']], 'date');
 seg('#dust', [['off', 'Off'], ['on', 'On']], 'dust');
@@ -202,7 +205,7 @@ $('#go').addEventListener('click', async () => {
       status.textContent = `Developing ${i + 1} of ${files.length}…`;
       const t0 = performance.now(), fr = await frameOf(i, MAX_EDGE);
       const r = await run(fr, E.crc32(files[i].name + st.body + st.stock));
-      const c = bordered(r, st.border, i), out = await withExif(await blobOf(c, 0.93), meta[i].app1);
+      const c = bordered(r, st.border, i), out = await jpeg(c, 0.93, i, true);
       const dims = `${c.width}×${c.height}`; c.width = c.height = 0;
       outputs.push(new File([out], files[i].name.replace(/\.[^.]+$/, '') + '_' + tag + '.jpg', { type: 'image/jpeg', lastModified: files[i].lastModified }));
       results.insertAdjacentHTML('beforeend', `<figure class="res"><img src="${URL.createObjectURL(out)}" alt="Developed photo"><figcaption>${dims} · ${((performance.now() - t0) / 1000).toFixed(1)}s</figcaption></figure>`);
