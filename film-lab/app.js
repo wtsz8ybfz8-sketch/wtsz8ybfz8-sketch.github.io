@@ -2,7 +2,8 @@
 const E = FilmEngine, BODIES = E.BODIES, STOCKS = E.STOCKS;
 const MAX_EDGE = 4032;            // iPhone 12MP width; Safari caps a canvas at 16.7MP
 const $ = (s) => document.querySelector(s);
-const pick = $('#pick'), status = $('#status'), results = $('#results');const isTouch = matchMedia('(pointer: coarse)').matches;
+const pick = $('#pick'), status = $('#status'), results = $('#results');
+const isTouch = matchMedia('(pointer: coarse)').matches;
 if (!isTouch) $('#save').textContent = 'Download';
 const st = { body: 'contax_t2', stock: 'portra400', scanner: 'frontier', push: 0, border: 'none', frame: 'camera', flash: 'auto', soft: 2, date: 'off', dust: 'off', leak: 'off' };
 try { Object.assign(st, JSON.parse(localStorage.getItem('filmlab3') || '{}')); } catch {}
@@ -193,17 +194,7 @@ const drop = $('.drop');
 ['dragenter', 'dragover'].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add('drag'); }));
 ['dragleave', 'drop'].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.remove('drag'); }));
 drop.addEventListener('drop', (e) => e.dataTransfer?.files && loadFiles(e.dataTransfer.files));
-  files = [...pick.files]; if (!files.length) return;
-  if (firstBmp && firstBmp.close) firstBmp.close(); firstBmp = null;
-  meta = await Promise.all(files.map(async (f) => readMeta(await f.arrayBuffer())));
-  document.body.dataset.step = 'lab'; results.innerHTML = ''; outputs = [];
-  $('#count').textContent = files.length === 1 ? '1 photo' : files.length + ' photos';
-  $('#go').textContent = files.length === 1 ? 'Develop' : `Develop ${files.length} photos`;
-  const bmp = await createImageBitmap(files[0]), c = document.createElement('canvas'), s = 900 / Math.max(bmp.width, bmp.height);
-  c.width = Math.round(bmp.width * s); c.height = Math.round(bmp.height * s); c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
-  $('#pvBefore').src = URL.createObjectURL(await blobOf(c, 0.85)); bmp.close && bmp.close();
-  drawBodies(); thumbs(); preview();
-});
+
 seg('#scan', [['lab', 'As calibrated'], ['frontier', 'Frontier'], ['noritsu', 'Noritsu']], 'scanner');
 seg('#soft', [[0, 'Sharp'], [1, 'Light'], [2, 'Film'], [3, 'Dreamy']], 'soft');
 seg('#push', [[-1, 'Pull −1'], [0, 'Box speed'], [1, 'Push +1'], [2, 'Push +2']], 'push');
@@ -221,7 +212,7 @@ $('#go').addEventListener('click', async () => {
   const tag = `${st.body}_${st.stock}`;
   try {
     for (let i = 0; i < files.length; i++) {
-      status.textContent = `Developing ${i + 1} of ${files.length}…`;status.textContent = `${BODIES[st.body].name} · ${STOCKS[st.stock].name} · ${E.SCANNERS[st.scanner].name} scan. ${isTouch ? 'Save puts them in Photos with the original date.' : 'Download saves the full-resolution JPEG with original EXIF date.'}`;
+      status.textContent = `Developing ${i + 1} of ${files.length}…`;
       const t0 = performance.now(), fr = await frameOf(i, MAX_EDGE);
       const r = await run(fr, E.crc32(files[i].name + st.body + st.stock));
       const c = bordered(r, st.border, i), out = await jpeg(c, 0.93, i, true);
@@ -229,7 +220,7 @@ $('#go').addEventListener('click', async () => {
       outputs.push(new File([out], files[i].name.replace(/\.[^.]+$/, '') + '_' + tag + '.jpg', { type: 'image/jpeg', lastModified: files[i].lastModified }));
       results.insertAdjacentHTML('beforeend', `<figure class="res"><img src="${URL.createObjectURL(out)}" alt="Developed photo"><figcaption>${dims} · ${((performance.now() - t0) / 1000).toFixed(1)}s</figcaption></figure>`);
     }
-    status.textContent = `${BODIES[st.body].name} · ${STOCKS[st.stock].name} · ${E.SCANNERS[st.scanner].name} scan. Save puts them in Photos with the original date.`;
+    status.textContent = `${BODIES[st.body].name} · ${STOCKS[st.stock].name} · ${E.SCANNERS[st.scanner].name} scan. ${isTouch ? 'Save puts them in Photos with the original date.' : 'Download saves the full-resolution JPEG with original EXIF date.'}`;
   } catch (err) { status.textContent = 'This photo could not be developed: ' + (err && err.message || err); }
   delete document.body.dataset.busy; document.body.dataset.step = 'done';
 });
