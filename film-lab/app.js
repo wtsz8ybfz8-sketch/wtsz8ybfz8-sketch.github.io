@@ -3,8 +3,8 @@ const E = FilmEngine, BODIES = E.BODIES, STOCKS = E.STOCKS;
 const MAX_EDGE = 4032;            // iPhone 12MP width; Safari caps a canvas at 16.7MP
 const $ = (s) => document.querySelector(s);
 const pick = $('#pick'), status = $('#status'), results = $('#results');
-const st = { body: 'contax_t2', stock: 'portra400', scanner: 'lab', push: 0, border: 'none', frame: 'original', flash: 'auto', date: 'off', dust: 'off', leak: 'off' };
-try { Object.assign(st, JSON.parse(localStorage.getItem('filmlab') || '{}')); } catch {}
+const st = { body: 'contax_t2', stock: 'portra400', scanner: 'frontier', push: 0, border: 'none', frame: 'original', flash: 'auto', date: 'off', dust: 'off', leak: 'off' };
+try { Object.assign(st, JSON.parse(localStorage.getItem('filmlab2') || '{}')); } catch {}
 if (!BODIES[st.body]) st.body = 'contax_t2';
 if (!STOCKS[st.stock]) st.stock = BODIES[st.body].stock;
 let files = [], meta = [], outputs = [], jid = 0;
@@ -12,7 +12,7 @@ const worker = new Worker('worker.js'), jobs = new Map();
 worker.onmessage = (e) => { const j = jobs.get(e.data.id); jobs.delete(e.data.id); e.data.error ? j.no(new Error(e.data.error)) : j.ok(e.data); };
 const run = (fr, seed, stock) => new Promise((ok, no) => { const id = ++jid; jobs.set(id, { ok, no });
   worker.postMessage({ id, pixels: fr.pixels, w: fr.w, h: fr.h, body: st.body, stock: stock || st.stock, opts: { ...fr.opts, seed, scanner: st.scanner, push: st.push, flash: st.flash } }, [fr.pixels.buffer]); });
-const save = () => { try { localStorage.setItem('filmlab', JSON.stringify(st)); } catch {} };
+const save = () => { try { localStorage.setItem('filmlab2', JSON.stringify(st)); } catch {} };
 const okStock = (b, s) => !BODIES[b].stocks || BODIES[b].stocks.includes(s);
 
 // ---- JPEG metadata: EXIF exposure (FunSaver's fixed shutter), the EXIF block to keep, P3 profile
