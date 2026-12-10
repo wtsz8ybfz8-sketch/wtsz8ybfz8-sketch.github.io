@@ -173,7 +173,25 @@ async function preview() {
   $('#pvCap').textContent = `${BODIES[st.body].name} · ${STOCKS[st.stock].name} · ${E.SCANNERS[st.scanner].name} scan${st.push ? ` · ${st.push > 0 ? '+' : '−'}${Math.abs(st.push)} stop` : ''} · hold to compare`;
 }
 
-pick.addEventListener('change', async () => {
+async function loadFiles(list) {
+  files = [...list].filter((f) => f.type.startsWith('image/'));
+  if (!files.length) return;
+  if (firstBmp && firstBmp.close) firstBmp.close(); firstBmp = null;
+  meta = await Promise.all(files.map(async (f) => readMeta(await f.arrayBuffer())));
+  document.body.dataset.step = 'lab'; results.innerHTML = ''; outputs = [];
+  $('#count').textContent = files.length === 1 ? '1 photo' : files.length + ' photos';
+  $('#go').textContent = files.length === 1 ? 'Develop' : `Develop ${files.length} photos`;
+  const bmp = await createImageBitmap(files[0]), c = document.createElement('canvas'), s = 900 / Math.max(bmp.width, bmp.height);
+  c.width = Math.round(bmp.width * s); c.height = Math.round(bmp.height * s); c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+  $('#pvBefore').src = URL.createObjectURL(await blobOf(c, 0.85)); bmp.close && bmp.close();
+  drawBodies(); thumbs(); preview();
+}
+pick.addEventListener('change', () => loadFiles(pick.files));
+
+const drop = $('.drop');
+['dragenter', 'dragover'].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add('drag'); }));
+['dragleave', 'drop'].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.remove('drag'); }));
+drop.addEventListener('drop', (e) => e.dataTransfer?.files && loadFiles(e.dataTransfer.files));
   files = [...pick.files]; if (!files.length) return;
   if (firstBmp && firstBmp.close) firstBmp.close(); firstBmp = null;
   meta = await Promise.all(files.map(async (f) => readMeta(await f.arrayBuffer())));
