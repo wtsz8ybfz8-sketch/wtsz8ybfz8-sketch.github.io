@@ -203,7 +203,8 @@ function develop(rgba, w, h, bodyKey, stockKey, opts) {
     }
   }
   // 3. exposure
-  let ev = cam.exposure_ev - 0.4 * push + (o.evTrim || 0), flash = false; const fx = cam.fixed_exposure;   // push = shot a stop faster than box speed (darker negative), pull = slower
+  const evTrim = Number.isFinite(o.evTrim) ? o.evTrim : 0;   // test-only exposure offset (verify-film.js); the app never sets it
+  let ev = cam.exposure_ev - 0.4 * push + evTrim, flash = false; const fx = cam.fixed_exposure;   // push = shot a stop faster than box speed (darker negative), pull = slower
   if (fx && o.ev100 != null) {
     const camEv = Math.log2(fx.f * fx.f / fx.t) - Math.log2(cam.iso / 100);
     const d = Math.max(-4, Math.min(3, o.ev100 - camEv));
