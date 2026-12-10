@@ -238,6 +238,13 @@ const pv = $('#pv');
 pv.addEventListener('pointerdown', () => pv.classList.add('show'));
 ['pointerup', 'pointercancel', 'pointerleave'].forEach((t) => pv.addEventListener(t, () => pv.classList.remove('show')));
 pv.addEventListener('contextmenu', (e) => e.preventDefault());
+window.addEventListener('keydown', (e) => {
+  if (e.code === 'Space' && document.body.dataset.step === 'lab' && !e.target.closest('button, input')) {
+    e.preventDefault();
+    pv.classList.add('show');
+  }
+});
+window.addEventListener('keyup', (e) => { if (e.code === 'Space') pv.classList.remove('show'); });
 
 // ---- save: share sheet ("Save Image") on iPhone; Claude's own saver inside Claude; else download
 let dl = null; try { window.claude && claude.use('downloads').then((d) => { dl = d; }, () => {}); } catch {}
