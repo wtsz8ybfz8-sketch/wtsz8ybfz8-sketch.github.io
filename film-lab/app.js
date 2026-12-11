@@ -12,6 +12,7 @@ if (!STOCKS[st.stock]) st.stock = BODIES[st.body].stock;
 let files = [], meta = [], outputs = [], jid = 0;
 const worker = new Worker('worker.js'), jobs = new Map();
 worker.onmessage = (e) => { const j = jobs.get(e.data.id); jobs.delete(e.data.id); e.data.error ? j.no(new Error(e.data.error)) : j.ok(e.data); };
+worker.onerror = (e) => { const err = new Error(e.message || 'the developer stopped'); for (const j of jobs.values()) j.no(err); jobs.clear(); };
 const run = (fr, seed, stock) => new Promise((ok, no) => { const id = ++jid; jobs.set(id, { ok, no });
   worker.postMessage({ id, pixels: fr.pixels, w: fr.w, h: fr.h, body: st.body, stock: stock || st.stock, opts: { ...fr.opts, seed, scanner: st.scanner, push: st.push, flash: st.flash, soft: st.soft, auto: st.expo !== 'off', trim: TRIM[st.expo] || 0 } }, [fr.pixels.buffer]); });
 const save = () => { try { localStorage.setItem('filmlab3', JSON.stringify(st)); } catch {} };
@@ -60,10 +61,10 @@ async function jpeg(canvas, q, i, full) {
   return new Blob([j.subarray(0, 2), ...parts, j.subarray(2)], { type: 'image/jpeg' });
 }
 // ---- read a photo into the camera's frame (3:2 or 6x6) at a given long edge
-let firstBmp = null;
+let firstBmp = null;   // a promise of the first photo's decoded bitmap, shared by the preview and the thumbnails
 async function frameOf(i, edge) {
-  const bmp = i === 0 && firstBmp ? firstBmp : await createImageBitmap(files[i]);
-  if (i === 0) firstBmp = bmp;
+  if (i === 0 && !firstBmp) firstBmp = createImageBitmap(files[0]);
+  const bmp = i === 0 ? await firstBmp : await createImageBitmap(files[i]);
   const s = Math.min(1, edge / Math.max(bmp.width, bmp.height));
   const W = Math.round(bmp.width * s), H = Math.round(bmp.height * s), f = st.frame === 'camera' ? E.frameFor(W, H, BODIES[st.body].aspect) : { w: W, h: H, ox: 0, oy: 0 };   // Original keeps the photo's own shape
   const cs = meta[i].p3 ? 'display-p3' : 'srgb';   // read the file's own numbers, as filmcam.py does
@@ -110,6 +111,7 @@ function bordered(r, kind, n) {
   x.fillStyle = kind === 'white' ? '#f6f4ef' : '#070707'; x.fillRect(0, 0, c.width, c.height);
   if (port) { x.save(); x.translate(padL, padS + S); x.rotate(-Math.PI / 2); x.drawImage(src, 0, 0); x.restore(); }
   else x.drawImage(src, padL, padS);
+  free(src);
   if (kind === 'black') { // a filed carrier is never a clean rectangle
     x.fillStyle = '#070707'; const rnd = mulberry(n + 7);
     for (let i = 0; i < 40; i++) {
@@ -136,7 +138,7 @@ function bordered(r, kind, n) {
   }
   if (!port) return finish(c, n);
   const o = document.createElement('canvas'); o.width = c.height; o.height = c.width;   // turn it back upright
-  const ox = o.getContext('2d'); ox.translate(o.width, 0); ox.rotate(Math.PI / 2); ox.drawImage(c, 0, 0);
+  const ox = o.getContext('2d'); ox.translate(o.width, 0); ox.rotate(Math.PI / 2); ox.drawImage(c, 0, 0); free(c);
   return finish(o, n);
 }
 function rr(x, a, b, w, h, r) { x.beginPath(); x.roundRect ? x.roundRect(a, b, w, h, r) : x.rect(a, b, w, h); x.fill(); }
@@ -152,34 +154,49 @@ function drawBodies() {
   $('#bodies').innerHTML = Object.entries(BODIES).map(([k, b]) => `<button type="button" class="body" data-k="${k}" aria-pressed="${k === st.body}"><b>${b.name}</b><small>${b.kind}</small></button>`).join('');
 }
 $('#bodies').addEventListener('click', (e) => { const b = e.target.closest('.body'); if (!b) return;
-  st.body = b.dataset.k; if (!okStock(st.body, st.stock)) st.stock = BODIES[st.body].stock; save(); drawBodies(); thumbs(); preview(); });
+  st.body = b.dataset.k; if (!okStock(st.body, st.stock)) st.stock = BODIES[st.body].stock; save(); drawBodies(); preview(); thumbs(); });
 let thumbGen = 0;
 async function thumbs() {
   const g = ++thumbGen, list = Object.keys(STOCKS).filter((s) => okStock(st.body, s));
   $('#stocks').innerHTML = list.map((k) => `<button type="button" class="frame" data-k="${k}" aria-pressed="${k === st.stock}"><span class="pic${BODIES[st.body].aspect === 1 ? ' sq' : ''}"><span class="wait"></span></span><b>${STOCKS[k].short}</b></button>`).join('');
+  await prevJob.catch(() => {});
   for (const k of list) {
     if (g !== thumbGen) return;
     const fr = await frameOf(0, 420); const r = await run(fr, E.crc32(files[0].name), k);
     if (g !== thumbGen) return;
-    const img = new Image(); img.alt = ''; img.src = URL.createObjectURL(await jpeg(bordered(r, 'none', 0), 0.8, 0, false));
+    const c = bordered(r, 'none', 0), img = new Image(); img.alt = ''; img.src = URL.createObjectURL(await jpeg(c, 0.8, 0, false)); free(c);
     $(`#stocks [data-k="${k}"] .pic`)?.replaceChildren(img);
   }
 }
 $('#stocks').addEventListener('click', (e) => { const b = e.target.closest('.frame'); if (!b) return;
   st.stock = b.dataset.k; save(); $('#stocks').querySelectorAll('.frame').forEach((x) => x.setAttribute('aria-pressed', x === b)); preview(); });
-let prevGen = 0;
-async function preview() {
-  const g = ++prevGen; $('#pv').classList.add('busy');
-  const fr = await frameOf(0, 1100); const r = await run(fr, E.crc32(files[0].name + st.body + st.stock));
-  if (g !== prevGen) return;
-  $('#pvAfter').src = URL.createObjectURL(await jpeg(bordered(r, st.border, 0), 0.88, 0, false)); $('#pv').classList.remove('busy');
-  $('#pvCap').textContent = `${BODIES[st.body].name} · ${STOCKS[st.stock].name} · ${E.SCANNERS[st.scanner].name} scan${st.push ? ` · ${st.push > 0 ? '+' : '−'}${Math.abs(st.push)} stop` : ''} · hold to compare`;
+let prevGen = 0, prevJob = Promise.resolve(), prevUrl = null;
+const free = (c) => { if (c) c.width = c.height = 0; };   // iOS Safari caps total canvas memory; give it back as soon as a canvas is encoded
+function preview() { prevJob = developPreview(); return prevJob; }
+async function developPreview() {
+  const g = ++prevGen, pv = $('#pv'); pv.classList.add('busy');
+  try {
+    const fr = await frameOf(0, 1100); const r = await run(fr, E.crc32(files[0].name + st.body + st.stock));
+    if (g !== prevGen) return;
+    const c = bordered(r, st.border, 0), blob = await jpeg(c, 0.88, 0, false); free(c);
+    if (!blob) throw new Error('the browser could not encode the preview');
+    if (g !== prevGen) return;
+    const url = URL.createObjectURL(blob), img = $('#pvAfter');
+    await new Promise((ok, no) => { img.onload = ok; img.onerror = () => no(new Error('the browser could not show the preview')); img.src = url; });
+    if (prevUrl) URL.revokeObjectURL(prevUrl); prevUrl = url;
+    if (g !== prevGen) return;
+    $('#pvCap').textContent = `${BODIES[st.body].name} · ${STOCKS[st.stock].name} · ${E.SCANNERS[st.scanner].name} scan${st.push ? ` · ${st.push > 0 ? '+' : '−'}${Math.abs(st.push)} stop` : ''} · hold to compare`;
+  } catch (err) {
+    if (g === prevGen) $('#pvCap').textContent = 'The preview could not be developed: ' + (err && err.message || err) + '. Tap a film to try again.';
+  } finally {
+    if (g === prevGen) pv.classList.remove('busy');
+  }
 }
 
 async function loadFiles(list) {
   files = [...list].filter((f) => f.type.startsWith('image/'));
   if (!files.length) return;
-  if (firstBmp && firstBmp.close) firstBmp.close(); firstBmp = null;
+  if (firstBmp) firstBmp.then((b) => b.close && b.close(), () => {}); firstBmp = null;
   meta = await Promise.all(files.map(async (f) => readMeta(await f.arrayBuffer())));
   document.body.dataset.step = 'lab'; results.innerHTML = ''; outputs = [];
   $('#count').textContent = files.length === 1 ? '1 photo' : files.length + ' photos';
@@ -187,7 +204,7 @@ async function loadFiles(list) {
   const bmp = await createImageBitmap(files[0]), c = document.createElement('canvas'), s = 900 / Math.max(bmp.width, bmp.height);
   c.width = Math.round(bmp.width * s); c.height = Math.round(bmp.height * s); c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
   $('#pvBefore').src = URL.createObjectURL(await blobOf(c, 0.85)); bmp.close && bmp.close();
-  drawBodies(); thumbs(); preview();
+  drawBodies(); preview(); thumbs();
 }
 pick.addEventListener('change', () => loadFiles(pick.files));
 
