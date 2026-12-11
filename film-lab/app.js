@@ -10,9 +10,15 @@ try { Object.assign(st, JSON.parse(localStorage.getItem('filmlab3') || '{}')); }
 if (!BODIES[st.body]) st.body = 'contax_t2';
 if (!STOCKS[st.stock]) st.stock = BODIES[st.body].stock;
 let files = [], meta = [], outputs = [], jid = 0;
-const worker = new Worker('worker.js'), jobs = new Map();
-worker.onmessage = (e) => { const j = jobs.get(e.data.id); jobs.delete(e.data.id); e.data.error ? j.no(new Error(e.data.error)) : j.ok(e.data); };
-worker.onerror = (e) => { const err = new Error(e.message || 'the developer stopped'); for (const j of jobs.values()) j.no(err); jobs.clear(); };
+const jobs = new Map(); let worker;
+// if the developer crashes (most often a full-size photo running out of memory on a phone), fail what it held
+// and start a fresh one, so the next develop still works
+function startWorker() {
+  worker = new Worker('worker.js');
+  worker.onmessage = (e) => { const j = jobs.get(e.data.id); jobs.delete(e.data.id); e.data.error ? j.no(new Error(e.data.error)) : j.ok(e.data); };
+  worker.onerror = (e) => { e.preventDefault && e.preventDefault(); const err = new Error(e.message || 'the developer stopped'); for (const j of jobs.values()) j.no(err); jobs.clear(); worker.terminate(); startWorker(); };
+}
+startWorker();
 const run = (fr, seed, stock) => new Promise((ok, no) => { const id = ++jid; jobs.set(id, { ok, no });
   worker.postMessage({ id, pixels: fr.pixels, w: fr.w, h: fr.h, body: st.body, stock: stock || st.stock, opts: { ...fr.opts, seed, scanner: st.scanner, push: st.push, flash: st.flash, soft: st.soft, auto: st.expo !== 'off', trim: TRIM[st.expo] || 0 } }, [fr.pixels.buffer]); });
 const save = () => { try { localStorage.setItem('filmlab3', JSON.stringify(st)); } catch {} };
@@ -159,7 +165,7 @@ let thumbGen = 0;
 async function thumbs() {
   const g = ++thumbGen, list = Object.keys(STOCKS).filter((s) => okStock(st.body, s));
   $('#stocks').innerHTML = list.map((k) => `<button type="button" class="frame" data-k="${k}" aria-pressed="${k === st.stock}"><span class="pic${BODIES[st.body].aspect === 1 ? ' sq' : ''}"><span class="wait"></span></span><b>${STOCKS[k].short}</b></button>`).join('');
-  await prevJob.catch(() => {});
+  await Promise.race([prevJob.catch(() => {}), new Promise((ok) => setTimeout(ok, 15000))]);   // the preview goes first, but never holds the films back for long
   for (const k of list) {
     if (g !== thumbGen) return;
     const fr = await frameOf(0, 420); const r = await run(fr, E.crc32(files[0].name), k);
@@ -229,18 +235,23 @@ $('#go').addEventListener('click', async () => {
   if (document.body.dataset.busy) return;
   document.body.dataset.busy = '1'; document.body.dataset.step = 'dev'; outputs = []; results.innerHTML = '';
   const tag = `${st.body}_${st.stock}`;
+  let label = '', t0 = 0; const tick = setInterval(() => { status.textContent = `${label} ${Math.round((performance.now() - t0) / 1000)}s`; }, 1000);
   try {
     for (let i = 0; i < files.length; i++) {
-      status.textContent = `Developing ${i + 1} of ${files.length}…`;
-      const t0 = performance.now(), fr = await frameOf(i, MAX_EDGE);
-      const r = await run(fr, E.crc32(files[i].name + st.body + st.stock));
+      label = `Developing ${i + 1} of ${files.length}…`; t0 = performance.now(); status.textContent = label;
+      let edge = MAX_EDGE, r, note = '';
+      for (;;) {   // full size first; if the phone runs out of memory, develop that photo at a smaller size and say so
+        try { const fr = await frameOf(i, edge); r = await run(fr, E.crc32(files[i].name + st.body + st.stock)); break; }
+        catch (err) { if (edge <= 2048) throw err; edge = edge > 3024 ? 3024 : 2048; note = ` · smaller size: full size ran out of memory`; label = `Developing ${i + 1} of ${files.length} at a smaller size…`; }
+      }
       const c = bordered(r, st.border, i), out = await jpeg(c, 0.93, i, true);
       const dims = `${c.width}×${c.height}`; c.width = c.height = 0;
       outputs.push(new File([out], files[i].name.replace(/\.[^.]+$/, '') + '_' + tag + '.jpg', { type: 'image/jpeg', lastModified: files[i].lastModified }));
-      results.insertAdjacentHTML('beforeend', `<figure class="res"><img src="${URL.createObjectURL(out)}" alt="Developed photo"><figcaption>${dims} · ${((performance.now() - t0) / 1000).toFixed(1)}s</figcaption></figure>`);
+      results.insertAdjacentHTML('beforeend', `<figure class="res"><img src="${URL.createObjectURL(out)}" alt="Developed photo"><figcaption>${dims} · ${((performance.now() - t0) / 1000).toFixed(1)}s${note}</figcaption></figure>`);
     }
+    clearInterval(tick);
     status.textContent = `${BODIES[st.body].name} · ${STOCKS[st.stock].name} · ${E.SCANNERS[st.scanner].name} scan. ${isTouch ? 'Save puts them in Photos with the original date.' : 'Download saves the full-resolution JPEG with original EXIF date.'}`;
-  } catch (err) { status.textContent = 'This photo could not be developed: ' + (err && err.message || err); }
+  } catch (err) { clearInterval(tick); status.textContent = 'This photo could not be developed: ' + (err && err.message || err); }
   delete document.body.dataset.busy; document.body.dataset.step = 'done';
 });
 

@@ -133,12 +133,16 @@ function kernel(s) {
 }
 const refl = (i, n) => { while (i < 0 || i >= n) { if (i < 0) i = -i - 1; if (i >= n) i = 2 * n - i - 1; } return i; };
 function gauss(src, w, h, s) {
-  const k = kernel(s), r = (k.length - 1) / 2, tmp = new Float32Array(w * h), out = new Float32Array(w * h);
-  const row = new Float32Array(w + 2 * r);
+  const k = kernel(s), r = (k.length - 1) / 2, n = w * h, out = new Float32Array(n);
+  const tmp = new Float32Array(n), row = new Float32Array(w + 2 * r), k0 = k[r];
   for (let y = 0; y < h; y++) {
     const o = y * w;
     for (let x = -r; x < w + r; x++) row[x + r] = src[o + refl(x, w)];
-    for (let x = 0; x < w; x++) { let a = 0; for (let j = 0; j < k.length; j++) a += k[j] * row[x + j]; tmp[o + x] = a; }
+    for (let x = 0; x < w; x++) { // symmetric kernel: pair the taps either side of the centre
+      const c = x + r; let a = k0 * row[c];
+      for (let j = 1; j <= r; j++) a += k[r + j] * (row[c - j] + row[c + j]);
+      tmp[o + x] = a;
+    }
   }
   for (let y = 0; y < h; y++) {
     const o = y * w;
@@ -152,18 +156,36 @@ function gauss(src, w, h, s) {
 // filmcam.blur: big sigmas run on a decimated copy and come back with linear zoom
 function blur(src, w, h, s) {
   if (s < 0.3) return src;
-  if (s <= 6) return gauss(src, w, h, s);
+  if (s <= 3) return gauss(src, w, h, s);
+  if (s <= 6) return blurBox(src, w, h, s);
   const f = Math.floor(s / 3), sw = Math.ceil(w / f), sh = Math.ceil(h / f);
   const small = new Float32Array(sw * sh);
   for (let y = 0; y < sh; y++) for (let x = 0; x < sw; x++) small[y * sw + x] = src[y * f * w + x * f];
-  const b = gauss(small, sw, sh, s / f), out = new Float32Array(w * h);
-  const fy = (sh - 1) / Math.max(1, h - 1), fx = (sw - 1) / Math.max(1, w - 1);
+  return zoom(gauss(small, sw, sh, s / f), sw, sh, w, h, 0, 1 / f);
+}
+// 3-6 px: average f x f blocks (so fine detail can't alias), blur the small copy, zoom back. The block average
+// adds (f^2-1)/12 of variance and shifts the centre by (f-1)/2, both taken out, so the result matches gauss().
+function blurBox(src, w, h, s) {
+  const f = Math.floor(s / 1.5), sw = Math.ceil(w / f), sh = Math.ceil(h / f), small = new Float32Array(sw * sh);
+  for (let y = 0; y < sh; y++) for (let x = 0; x < sw; x++) {
+    let a = 0, n = 0;
+    for (let dy = 0; dy < f; dy++) { const yy = y * f + dy; if (yy >= h) break; const o = yy * w; for (let dx = 0; dx < f; dx++) { const xx = x * f + dx; if (xx >= w) break; a += src[o + xx]; n++; } }
+    small[y * sw + x] = a / n;
+  }
+  const ss = Math.sqrt(Math.max(0.25, s * s - (f * f - 1) / 12)) / f;
+  return zoom(gauss(small, sw, sh, ss), sw, sh, w, h, (f - 1) / 2, 1 / f);
+}
+// bilinear zoom: output pixel x reads the small image at (x - off) * k, clamped to its edges
+function zoom(b, sw, sh, w, h, off, k) {
+  const out = new Float32Array(w * h), X0 = new Int32Array(w), X1 = new Int32Array(w), TX = new Float32Array(w);
+  for (let x = 0; x < w; x++) { let xx = (x - off) * k; xx = xx < 0 ? 0 : xx > sw - 1 ? sw - 1 : xx; const x0 = Math.floor(xx); X0[x] = x0; X1[x] = Math.min(sw - 1, x0 + 1); TX[x] = xx - x0; }
   for (let y = 0; y < h; y++) {
-    const yy = y * fy, y0 = Math.floor(yy), y1 = Math.min(sh - 1, y0 + 1), ty = yy - y0;
+    let yy = (y - off) * k; yy = yy < 0 ? 0 : yy > sh - 1 ? sh - 1 : yy;
+    const y0 = Math.floor(yy), ty = yy - y0, r0 = y0 * sw, r1 = Math.min(sh - 1, y0 + 1) * sw, o = y * w;
     for (let x = 0; x < w; x++) {
-      const xx = x * fx, x0 = Math.floor(xx), x1 = Math.min(sw - 1, x0 + 1), tx = xx - x0;
-      const a = b[y0 * sw + x0] * (1 - tx) + b[y0 * sw + x1] * tx, c = b[y1 * sw + x0] * (1 - tx) + b[y1 * sw + x1] * tx;
-      out[y * w + x] = a * (1 - ty) + c * ty;
+      const x0 = X0[x], x1 = X1[x], tx = TX[x];
+      const a = b[r0 + x0] + (b[r0 + x1] - b[r0 + x0]) * tx, c = b[r1 + x0] + (b[r1 + x1] - b[r1 + x0]) * tx;
+      out[o + x] = a + (c - a) * ty;
     }
   }
   return out;
@@ -291,7 +313,7 @@ function develop(rgba, w, h, bodyKey, stockKey, opts) {
     const sa = Math.max(0.6, 40 * pxum), a = cam.adjacency;
     for (const C of [R, G, B]) { const b = blur(C, w, h, sa); for (let i = 0; i < N; i++) { const v = C[i] > 1e-5 ? C[i] : 1e-5, m = b[i] > 1e-5 ? b[i] : 1e-5; C[i] = v * Math.pow(v / m, a); } }
   }
-  hl = null; // no longer needed: free it before the grain fields are made
+  hl = null; rad = null; // no longer needed: free them before the grain fields are made
   const GK = 5.0;
   // 5c. grain fields, generated here and applied in density space inside the film loop below.
   // C-41 layer order: blue (yellow dye) is the fastest, coarsest layer; red the finest.
@@ -309,14 +331,14 @@ function develop(rgba, w, h, bodyKey, stockKey, opts) {
     const n = new Float32Array(N); for (let i = 0; i < N; i++) n[i] = rnd(); const f = normStd(gauss(n, w, h, sLow));
     if (amp !== 1) for (let i = 0; i < N; i++) f[i] *= amp; return f; };
   const CH_AMP = [0.85, 1.0, 1.30], CH_SIG = [1.0, 1.0, 1.25], gnoise = [];
-  { const base = field(sigRef), c2 = field(sigRef * 2.5);
+  { const base = field(sigRef); let c2 = field(sigRef * 2.5);
     // the fine + coarse mix is normalised by its own std at 4032 px; at smaller sizes by the same ratio, so its amplitude drop survives
     const k0 = 1 / Math.sqrt(1 + gr.coarse * gr.coarse);
     for (let i = 0; i < N; i++) base[i] += gr.coarse * c2[i];
+    c2 = null;
     if (D === 1) normStd(base); else for (let i = 0; i < N; i++) base[i] *= k0;
     if (cam.mono) gnoise.push(base, base, base);
     else for (let c = 0; c < 3; c++) { const f = field(sigRef * CH_SIG[c]), n = new Float32Array(N), ca = CH_AMP[c]; for (let i = 0; i < N; i++) n[i] = ((1 - gr.chroma) * base[i] + gr.chroma * f[i]) * ca; gnoise.push(n); } }
-  rad = null;
   // 6. film response, 7. hue signature (OKLCh): per-pixel stages shared with metering and LUT export
   const film = makeFilm(cam, push), tone = scanTone(scan), px = new Float64Array(3);
   // 8. lab exposure: a lab sets print/scan density per frame, so the photo keeps its own brightness and the stock
