@@ -84,6 +84,7 @@ const SCANNERS = {
  noritsu: { name: 'Noritsu', sharpen: 0.10, contrast: -0.16, black: -0.010, sat: 0.95, warm: [1.0, 1.0, 1.005] },
 };
 const LR = 0.2126, LG = 0.7152, LB = 0.0722;
+const REF_EDGE = 4032;   // the long edge the grain was calibrated at (a 12 MP export)
 
 const S2L = new Float32Array(256);
 for (let i = 0; i < 256; i++) { const x = i / 255; S2L[i] = x <= 0.04045 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4); }
@@ -291,28 +292,88 @@ function develop(rgba, w, h, bodyKey, stockKey, opts) {
     for (const C of [R, G, B]) { const b = blur(C, w, h, sa); for (let i = 0; i < N; i++) { const v = C[i] > 1e-5 ? C[i] : 1e-5, m = b[i] > 1e-5 ? b[i] : 1e-5; C[i] = v * Math.pow(v / m, a); } }
   }
   hl = null; // no longer needed: free it before the grain fields are made
+  const GK = 5.0;
   // 5c. grain fields, generated here and applied in density space inside the film loop below.
   // C-41 layer order: blue (yellow dye) is the fastest, coarsest layer; red the finest.
   const gr = Object.assign({}, cam.grain), rnd = rng(o.seed || 1);
   gr.amp *= Math.max(0.5, 1 + 0.28 * push); gr.um *= Math.max(0.5, 1 + 0.18 * push);   // pushed film clumps, pulled film is finer
-  const sig = Math.max(0.35, gr.um * pxum * 0.5);   // sub-pixel grain can not be drawn; 0.35 px keeps 6x6 finer than 35mm at export size
+  // Grain is calibrated on a 4032 px scan. A smaller render (preview, thumbnails, a small source photo) shows
+  // what that scan looks like when it is scaled down to this size: finer, lower-RMS grain, not the same per-pixel
+  // noise blown up. Each field's correlation grows by the box filter of the downscale, and its amplitude drops to match.
+  // At 4032 px (D = 1) this is exactly the original model, so exports are unchanged.
+  const pxumRef = REF_EDGE / (cam.frame_mm * 1000), D = Math.max(1, REF_EDGE / big);
+  const sigRef = Math.max(0.35, gr.um * pxumRef * 0.5);
   const normStd = (f) => { let m = 0, q = 0; for (let i = 0; i < N; i++) { m += f[i]; q += f[i] * f[i]; } m /= N; const sd = Math.sqrt(Math.max(0, q / N - m * m)) + 1e-6; for (let i = 0; i < N; i++) f[i] /= sd; return f; };
-  const field = (s2) => { const n = new Float32Array(N); for (let i = 0; i < N; i++) n[i] = rnd(); return normStd(gauss(n, w, h, s2)); };
+  const field = (sRef) => { // sRef: grain sigma in reference (4032 px) pixels; returns the field as seen at this size, unit std at D = 1
+    const e2 = (D * D - 1) / 12, sLow = Math.max(0.35, Math.sqrt(sRef * sRef + e2) / D), amp = sRef / Math.sqrt(sRef * sRef + e2);
+    const n = new Float32Array(N); for (let i = 0; i < N; i++) n[i] = rnd(); const f = normStd(gauss(n, w, h, sLow));
+    if (amp !== 1) for (let i = 0; i < N; i++) f[i] *= amp; return f; };
   const CH_AMP = [0.85, 1.0, 1.30], CH_SIG = [1.0, 1.0, 1.25], gnoise = [];
-  { const base = field(sig); { const c2 = field(sig * 2.5); for (let i = 0; i < N; i++) base[i] += gr.coarse * c2[i]; } normStd(base);
+  { const base = field(sigRef), c2 = field(sigRef * 2.5);
+    // the fine + coarse mix is normalised by its own std at 4032 px; at smaller sizes by the same ratio, so its amplitude drop survives
+    const k0 = 1 / Math.sqrt(1 + gr.coarse * gr.coarse);
+    for (let i = 0; i < N; i++) base[i] += gr.coarse * c2[i];
+    if (D === 1) normStd(base); else for (let i = 0; i < N; i++) base[i] *= k0;
     if (cam.mono) gnoise.push(base, base, base);
-    else for (let c = 0; c < 3; c++) { const f = field(sig * CH_SIG[c]), n = new Float32Array(N), ca = CH_AMP[c]; for (let i = 0; i < N; i++) n[i] = ((1 - gr.chroma) * base[i] + gr.chroma * f[i]) * ca; gnoise.push(n); } }
+    else for (let c = 0; c < 3; c++) { const f = field(sigRef * CH_SIG[c]), n = new Float32Array(N), ca = CH_AMP[c]; for (let i = 0; i < N; i++) n[i] = ((1 - gr.chroma) * base[i] + gr.chroma * f[i]) * ca; gnoise.push(n); } }
   rad = null;
-  // 6. film response, 7. hue signature (OKLCh)
-  // push development: more contrast, slight colour crossover (cooler shadows, warmer mids)
-  const pushK = 1 + 0.14 * push, lo = cam.lo.slice(), mid = cam.mid.slice();
-  if (push > 0) { lo[0] = Math.max(lo[0] * 0.5, lo[0] - 0.004 * push); lo[2] += 0.004 * push; mid[0] += 0.015 * push; mid[2] -= 0.02 * push; }
-  const hi = cam.hi, klo = cam.k_lo * pushK, khi = cam.k_hi * pushK, mono = cam.mono, sat = cam.sat, hues = cam.hues;
-  const GK = 5.0, XT = 0.03;   // spectral crosstalk: each layer also sees ~3% of the other two, so narrow-band emitters roll off instead of clipping pure
-  const curve = (v, c) => { const sc = Math.log2((v < 1e-5 ? 1e-5 : v) / 0.18) - mid[c]; const k = sc < 0 ? klo : khi; return lo[c] + (hi[c] - lo[c]) / (1 + Math.exp(-k * sc * 1.6)); };
-  const cl = (v) => v < 0 ? 0 : v > 1 ? 1 : v;
+  // 6. film response, 7. hue signature (OKLCh): per-pixel stages shared with metering and LUT export
+  const film = makeFilm(cam, push), tone = scanTone(scan), px = new Float64Array(3);
+  // 8. lab exposure: a lab sets print/scan density per frame, so the photo keeps its own brightness and the stock
+  // changes tone and colour. Metered on a grid of the exposed frame against the source photo's own median.
+  if (o.auto) {
+    const step = Math.max(1, Math.floor(Math.sqrt(N / 20000))), idx = [], tgt = [];
+    for (let y = 0; y < h; y += step) for (let x = 0; x < w; x += step) { const i = y * w + x; idx.push(i); tgt.push(l2s(S2L[rgba[i * 4]] * LR + S2L[rgba[i * 4 + 1]] * LG + S2L[rgba[i * 4 + 2]] * LB)); }
+    const want = median(tgt) + 0.04 * Math.max(0, cam.exposure_ev);   // stocks shot over (Portra, Pro 400H) keep a slightly airier print
+    const meter = (f) => { const v = new Float64Array(idx.length); for (let k = 0; k < idx.length; k++) { const i = idx[k]; px[0] = R[i] * f; px[1] = G[i] * f; px[2] = B[i] * f; film.a(px); film.b(px); tone(px); v[k] = px[0] * LR + px[1] * LG + px[2] * LB; } return median(v); };
+    const strength = cam.fixed_exposure || cam.flash === 'always' ? 0.5 : 1;   // disposables and direct flash keep part of their exposure character
+    let lo2 = -2.5, hi2 = 2;
+    for (let it = 0; it < 18; it++) { const m = (lo2 + hi2) / 2; if (meter(Math.pow(2, m)) < want) lo2 = m; else hi2 = m; }
+    const evA = strength * (lo2 + hi2) / 2 + (Number.isFinite(o.trim) ? o.trim : 0), fA = Math.pow(2, evA);
+    log.lab_ev = +evA.toFixed(2);
+    for (let i = 0; i < N; i++) { R[i] *= fA; G[i] *= fA; B[i] *= fA; }
+  }
+  for (let i = 0; i < N; i++) {
+    px[0] = R[i]; px[1] = G[i]; px[2] = B[i]; film.a(px);
+    let r = px[0], g = px[1], b = px[2];
+    { // grain: multiplicative in linear scan light (= additive in optical density), peaking in the upper mids,
+      // fading toward Dmin blacks and Dmax highlights but never to zero
+      const Yd = l2s(r * LR + g * LG + b * LB), bell = Math.exp(-0.5 * ((Yd - 0.70) / 0.22) ** 2) * (1 - sstep(0.93, 1, Yd)) * sstep(0, 0.12, Yd);
+      const a = gr.amp * GK * (0.12 + 0.88 * bell);
+      r *= Math.exp(a * gnoise[0][i]); g *= Math.exp(a * gnoise[1][i]); b *= Math.exp(a * gnoise[2][i]);
+    }
+    px[0] = r; px[1] = g; px[2] = b; film.b(px); tone(px);
+    R[i] = px[0]; G[i] = px[1]; B[i] = px[2];
+  }
+  if (scan.sharpen) { // lab scanners sharpen: unsharp mask on luminance, radius ~0.06% of the long edge
+    const Y = new Float32Array(N); for (let i = 0; i < N; i++) Y[i] = R[i] * LR + G[i] * LG + B[i] * LB;
+    const bl = blur(Y, w, h, Math.max(0.8, big * 0.0006));
+    for (let i = 0; i < N; i++) { const d = scan.sharpen * (Y[i] - bl[i]); R[i] += d; G[i] += d; B[i] += d; }
+  }
+  const out = new Uint8ClampedArray(N * 4);
   for (let i = 0; i < N; i++) {
     let r = R[i], g = G[i], b = B[i];
+    if (p3) { // back to Display P3 numbers, so the original's P3 profile can be re-attached on export
+      const lr = s2l(r), lg = s2l(g), lb = s2l(b);
+      r = l2s(SP3[0][0] * lr + SP3[0][1] * lg + SP3[0][2] * lb); g = l2s(SP3[1][0] * lr + SP3[1][1] * lg + SP3[1][2] * lb); b = l2s(SP3[2][0] * lr + SP3[2][1] * lg + SP3[2][2] * lb);
+    }
+    out[i * 4] = r * 255; out[i * 4 + 1] = g * 255; out[i * 4 + 2] = b * 255; out[i * 4 + 3] = 255;
+  }
+  return { pixels: out, log };
+}
+
+// ---- per-pixel film stages, in linear light. a(): crosstalk, saturation, characteristic curve, hue signature,
+// gamut floor (output linear sRGB). b(): to display sRGB, dye highlight desaturation. Grain sits between them in develop().
+function makeFilm(cam, push) {
+  const pushK = 1 + 0.14 * push, lo = cam.lo.slice(), mid = cam.mid.slice();
+  // push development: more contrast, slight colour crossover (cooler shadows, warmer mids)
+  if (push > 0) { lo[0] = Math.max(lo[0] * 0.5, lo[0] - 0.004 * push); lo[2] += 0.004 * push; mid[0] += 0.015 * push; mid[2] -= 0.02 * push; }
+  const hi = cam.hi, klo = cam.k_lo * pushK, khi = cam.k_hi * pushK, mono = cam.mono, sat = cam.sat, hues = cam.hues, hd = cam.hlDesat;
+  const XT = 0.03;   // spectral crosstalk: each layer also sees ~3% of the other two, so narrow-band emitters roll off instead of clipping pure
+  const curve = (v, c) => { const sc = Math.log2((v < 1e-5 ? 1e-5 : v) / 0.18) - mid[c]; const k = sc < 0 ? klo : khi; return lo[c] + (hi[c] - lo[c]) / (1 + Math.exp(-k * sc * 1.6)); };
+  const cl = (v) => v < 0 ? 0 : v > 1 ? 1 : v;
+  const a = (p) => {
+    let r = p[0], g = p[1], b = p[2];
     { const r0 = r, g0 = g, b0 = b; r = (1 - 2 * XT) * r0 + XT * (g0 + b0); g = (1 - 2 * XT) * g0 + XT * (r0 + b0); b = (1 - 2 * XT) * b0 + XT * (r0 + g0); }
     if (mono) { r = g = b = r * mono[0] + g * mono[1] + b * mono[2]; }
     else { const Y = r * LR + g * LG + b * LB; r = Y + (r - Y) * sat; g = Y + (g - Y) * sat; b = Y + (b - Y) * sat; }
@@ -336,46 +397,55 @@ function develop(rgba, w, h, bodyKey, stockKey, opts) {
         if (Yl > 0 && mn < fl) { const k = (Yl - fl) / (Yl - mn); r = Yl + (r - Yl) * k; g = Yl + (g - Yl) * k; b = Yl + (b - Yl) * k; }
         if (r < 0) r = 0; if (g < 0) g = 0; if (b < 0) b = 0; }
     }
-    { // grain: multiplicative in linear scan light (= additive in optical density), peaking in the upper mids,
-      // fading toward Dmin blacks and Dmax highlights but never to zero
-      const Yd = l2s(r * LR + g * LG + b * LB), bell = Math.exp(-0.5 * ((Yd - 0.70) / 0.22) ** 2) * (1 - sstep(0.93, 1, Yd)) * sstep(0, 0.12, Yd);
-      const a = gr.amp * GK * (0.12 + 0.88 * bell);
-      r *= Math.exp(a * gnoise[0][i]); g *= Math.exp(a * gnoise[1][i]); b *= Math.exp(a * gnoise[2][i]);
+    p[0] = r; p[1] = g; p[2] = b;
+  };
+  const b = (p) => {
+    let r = l2s(p[0]), g = l2s(p[1]), bl = l2s(p[2]);
+    if (hd) { // dye density saturates: highlights lose chroma on the shoulder
+      const Yd = r * LR + g * LG + bl * LB; let t = (Yd - 0.65) / 0.35; t = t < 0 ? 0 : t > 1 ? 1 : t; const k = 1 - hd * t * t * (3 - 2 * t);
+      r = Yd + (r - Yd) * k; g = Yd + (g - Yd) * k; bl = Yd + (bl - Yd) * k;
     }
-    r = l2s(r); g = l2s(g); b = l2s(b);
-    if (cam.hlDesat) { // dye density saturates: highlights lose chroma on the shoulder
-      const Yd = r * LR + g * LG + b * LB; let t = (Yd - 0.65) / 0.35; t = t < 0 ? 0 : t > 1 ? 1 : t; const k = 1 - cam.hlDesat * t * t * (3 - 2 * t);
-      r = Yd + (r - Yd) * k; g = Yd + (g - Yd) * k; b = Yd + (b - Yd) * k;
-    }
-    R[i] = r; G[i] = g; B[i] = b;
+    p[0] = r; p[1] = g; p[2] = bl;
+  };
+  return { a, b };
+}
+// 9. lab scan rendition (display-referred, per pixel; the scanner's sharpening is spatial and stays in develop)
+function scanTone(scan) {
+  if (scan.contrast === undefined) return () => {};
+  const k = 1 / (1 - scan.black), [wr, wg, wb] = scan.warm;
+  const sc = (v) => { v = (v - scan.black) * k; const c = v < 0 ? 0 : v > 1 ? 1 : v, s = c * c * (3 - 2 * c); return v + scan.contrast * (s - c); };
+  return (p) => {
+    let r = p[0], g = p[1], b = p[2];
+    const Y = r * LR + g * LG + b * LB, mw = 4 * Y * (1 - Y) > 0 ? 4 * Y * (1 - Y) : 0;   // warmth lives in the mids
+    r = Y + (r - Y) * scan.sat; g = Y + (g - Y) * scan.sat; b = Y + (b - Y) * scan.sat;
+    r *= 1 + (wr - 1) * mw; g *= 1 + (wg - 1) * mw; b *= 1 + (wb - 1) * mw;
+    p[0] = sc(r); p[1] = sc(g); p[2] = sc(b);
+  };
+}
+function median(a) { const s = Float64Array.from(a).sort(); return s.length ? s[s.length >> 1] : 0; }
+
+/* lut(stockKey, opts, size): the colour of a stock + push + lab scan as a .cube 3D LUT (sRGB in, sRGB out), for
+   Lightroom, CapCut, VN, Resolve and phone editors. A LUT is per pixel, so it carries the curve, colour, crossover and scan,
+   but not grain, halation, softness, vignette or flash: those depend on neighbouring pixels. Exposure is set so an
+   18% grey card lands where the auto lab would print it. */
+function lut(stockKey, opts, size) {
+  const o = opts || {}, n = size || 33, stock = STOCKS[stockKey], push = o.push || 0, scan = SCANNERS[o.scanner || 'lab'];
+  const cam = Object.assign({}, stock), film = makeFilm(cam, push), tone = scanTone(scan), p = new Float64Array(3);
+  const pre = (r, g, b) => { // the develop() stages before the curve that are per pixel: highlight headroom and white balance
+    const L = Math.max(r, 0.85 * g, 0.7 * b); let t = (L - 0.8) / 0.2; t = t < 0 ? 0 : t > 1 ? 1 : t; t *= t; const m = 1 + 2 * t;
+    p[0] = r * m * cam.wb[0]; p[1] = g * m * cam.wb[1]; p[2] = b * m * cam.wb[2]; };
+  const run = (r, g, b, f) => { pre(r, g, b); p[0] *= f; p[1] *= f; p[2] *= f; film.a(p); film.b(p); tone(p); };
+  const grey = s2l(118 / 255), want = 118 / 255 + 0.04 * Math.max(0, stock.exposure_ev);
+  let lo2 = -2.5, hi2 = 2;
+  for (let it = 0; it < 24; it++) { const m = (lo2 + hi2) / 2; run(grey, grey, grey, Math.pow(2, m)); if (p[0] * LR + p[1] * LG + p[2] * LB < want) lo2 = m; else hi2 = m; }
+  const f = Math.pow(2, (lo2 + hi2) / 2 + (Number.isFinite(o.trim) ? o.trim : 0));
+  const cl = (v) => (v < 0 ? 0 : v > 1 ? 1 : v).toFixed(6);
+  const lines = [`TITLE "${(o.title || 'Film Lab ' + stock.short).replace(/"/g, '')}"`, '# Film Lab: colour and tone only. Grain, halation, softness and vignette are not in a LUT.', '# Input and output: sRGB (Rec.709 primaries, sRGB transfer).', `LUT_3D_SIZE ${n}`, 'DOMAIN_MIN 0 0 0', 'DOMAIN_MAX 1 1 1'];
+  for (let bi = 0; bi < n; bi++) for (let gi = 0; gi < n; gi++) for (let ri = 0; ri < n; ri++) { // .cube order: red fastest
+    run(s2l(ri / (n - 1)), s2l(gi / (n - 1)), s2l(bi / (n - 1)), f);
+    lines.push(`${cl(p[0])} ${cl(p[1])} ${cl(p[2])}`);
   }
-  // 9. lab scan rendition
-  if (scan.contrast !== undefined) {
-    const k = 1 / (1 - scan.black), [wr, wg, wb] = scan.warm;
-    for (let i = 0; i < N; i++) {
-      let r = R[i], g = G[i], b = B[i];
-      const Y = r * LR + g * LG + b * LB, mw = 4 * Y * (1 - Y) > 0 ? 4 * Y * (1 - Y) : 0;   // warmth lives in the mids
-      r = Y + (r - Y) * scan.sat; g = Y + (g - Y) * scan.sat; b = Y + (b - Y) * scan.sat;
-      r *= 1 + (wr - 1) * mw; g *= 1 + (wg - 1) * mw; b *= 1 + (wb - 1) * mw;
-      const sc = (v) => { v = (v - scan.black) * k; const c = v < 0 ? 0 : v > 1 ? 1 : v, s = c * c * (3 - 2 * c); return v + scan.contrast * (s - c); };
-      R[i] = sc(r); G[i] = sc(g); B[i] = sc(b);
-    }
-  }
-  if (scan.sharpen) { // lab scanners sharpen: unsharp mask on luminance, radius ~0.06% of the long edge
-    const Y = new Float32Array(N); for (let i = 0; i < N; i++) Y[i] = R[i] * LR + G[i] * LG + B[i] * LB;
-    const bl = blur(Y, w, h, Math.max(0.8, big * 0.0006));
-    for (let i = 0; i < N; i++) { const d = scan.sharpen * (Y[i] - bl[i]); R[i] += d; G[i] += d; B[i] += d; }
-  }
-  const out = new Uint8ClampedArray(N * 4);
-  for (let i = 0; i < N; i++) {
-    let r = R[i], g = G[i], b = B[i];
-    if (p3) { // back to Display P3 numbers, so the original's P3 profile can be re-attached on export
-      const lr = s2l(r), lg = s2l(g), lb = s2l(b);
-      r = l2s(SP3[0][0] * lr + SP3[0][1] * lg + SP3[0][2] * lb); g = l2s(SP3[1][0] * lr + SP3[1][1] * lg + SP3[1][2] * lb); b = l2s(SP3[2][0] * lr + SP3[2][1] * lg + SP3[2][2] * lb);
-    }
-    out[i * 4] = r * 255; out[i * 4 + 1] = g * 255; out[i * 4 + 2] = b * 255; out[i * 4 + 3] = 255;
-  }
-  return { pixels: out, log };
+  return lines.join('\n') + '\n';
 }
 
 // 3:2 crop of a w x h frame (filmcam step 9)
@@ -391,6 +461,6 @@ function frame32(ww, hh) {
   return { w: tw, h: th, ox: Math.floor((ww - tw) / 2), oy: Math.floor((hh - th) / 2) };
 }
 
-const api = { BODIES, STOCKS, SCANNERS, develop, frame32, frameFor, crc32 };
+const api = { BODIES, STOCKS, SCANNERS, develop, lut, frame32, frameFor, crc32 };
 if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.FilmEngine = api;
 })(typeof self !== 'undefined' ? self : this);

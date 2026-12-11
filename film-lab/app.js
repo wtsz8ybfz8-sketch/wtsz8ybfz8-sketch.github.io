@@ -5,7 +5,7 @@ const $ = (s) => document.querySelector(s);
 const pick = $('#pick'), status = $('#status'), results = $('#results');
 const isTouch = matchMedia('(pointer: coarse)').matches;
 if (!isTouch) $('#save').textContent = 'Download';
-const st = { body: 'contax_t2', stock: 'portra400', scanner: 'frontier', push: 0, border: 'none', frame: 'camera', flash: 'auto', soft: 2, date: 'off', dust: 'off', leak: 'off' };
+const st = { body: 'contax_t2', stock: 'portra400', scanner: 'frontier', push: 0, border: 'none', frame: 'camera', flash: 'auto', soft: 2, date: 'off', dust: 'off', leak: 'off', expo: 'auto' };
 try { Object.assign(st, JSON.parse(localStorage.getItem('filmlab3') || '{}')); } catch {}
 if (!BODIES[st.body]) st.body = 'contax_t2';
 if (!STOCKS[st.stock]) st.stock = BODIES[st.body].stock;
@@ -13,8 +13,9 @@ let files = [], meta = [], outputs = [], jid = 0;
 const worker = new Worker('worker.js'), jobs = new Map();
 worker.onmessage = (e) => { const j = jobs.get(e.data.id); jobs.delete(e.data.id); e.data.error ? j.no(new Error(e.data.error)) : j.ok(e.data); };
 const run = (fr, seed, stock) => new Promise((ok, no) => { const id = ++jid; jobs.set(id, { ok, no });
-  worker.postMessage({ id, pixels: fr.pixels, w: fr.w, h: fr.h, body: st.body, stock: stock || st.stock, opts: { ...fr.opts, seed, scanner: st.scanner, push: st.push, flash: st.flash, soft: st.soft } }, [fr.pixels.buffer]); });
+  worker.postMessage({ id, pixels: fr.pixels, w: fr.w, h: fr.h, body: st.body, stock: stock || st.stock, opts: { ...fr.opts, seed, scanner: st.scanner, push: st.push, flash: st.flash, soft: st.soft, auto: st.expo !== 'off', trim: TRIM[st.expo] || 0 } }, [fr.pixels.buffer]); });
 const save = () => { try { localStorage.setItem('filmlab3', JSON.stringify(st)); } catch {} };
+const TRIM = { dark: -0.5, bright: 0.5 };   // lab exposure: Darker / Brighter print half a stop either side of Auto
 const okStock = (b, s) => !BODIES[b].stocks || BODIES[b].stocks.includes(s);
 
 // ---- JPEG metadata: EXIF exposure (FunSaver's fixed shutter), the EXIF block to keep, P3 profile
@@ -198,6 +199,7 @@ drop.addEventListener('drop', (e) => e.dataTransfer?.files && loadFiles(e.dataTr
 seg('#scan', [['lab', 'As calibrated'], ['frontier', 'Frontier'], ['noritsu', 'Noritsu']], 'scanner');
 seg('#soft', [[0, 'Sharp'], [1, 'Light'], [2, 'Film'], [3, 'Dreamy']], 'soft');
 seg('#push', [[-1, 'Pull −1'], [0, 'Box speed'], [1, 'Push +1'], [2, 'Push +2']], 'push');
+seg('#expo', [['dark', 'Darker'], ['auto', 'Auto'], ['bright', 'Brighter'], ['off', 'Off']], 'expo');
 seg('#flash', [['auto', 'Camera default'], ['off', 'Off'], ['on', 'Flash on']], 'flash');
 seg('#date', [['off', 'Off'], ['on', 'On']], 'date');
 seg('#dust', [['off', 'Off'], ['on', 'On']], 'dust');
@@ -240,13 +242,20 @@ window.addEventListener('keyup', (e) => { if (e.code === 'Space') pv.classList.r
 
 // ---- save: share sheet ("Save Image") on iPhone; Claude's own saver inside Claude; else download
 let dl = null; try { window.claude && claude.use('downloads').then((d) => { dl = d; }, () => {}); } catch {}
-$('#save').addEventListener('click', async () => {
-  if (!outputs.length) return;
-  if (navigator.canShare && navigator.canShare({ files: outputs })) {
-    try { await navigator.share({ files: outputs }); return; } catch (err) { if (err.name === 'AbortError') return; }
+async function saveFiles(list) {
+  if (navigator.canShare && navigator.canShare({ files: list })) {
+    try { await navigator.share({ files: list }); return; } catch (err) { if (err.name === 'AbortError') return; }
   }
-  if (dl) { for (const f of outputs) { try { await dl.save({ filename: f.name, data: f }); } catch (err) { if (err && err.code === 'declined') return; } } return; }
-  for (const f of outputs) { const a = document.createElement('a'); a.href = URL.createObjectURL(f); a.download = f.name; document.body.append(a); a.click(); a.remove(); }
+  if (dl) { for (const f of list) { try { await dl.save({ filename: f.name, data: f }); } catch (err) { if (err && err.code === 'declined') return; } } return; }
+  for (const f of list) { const a = document.createElement('a'); a.href = URL.createObjectURL(f); a.download = f.name; document.body.append(a); a.click(); a.remove(); }
+}
+$('#save').addEventListener('click', () => { if (outputs.length) saveFiles(outputs); });
+// ---- the current look as a .cube LUT (colour and tone; spatial effects need the full develop)
+$('#lut').addEventListener('click', () => {
+  const s = STOCKS[st.stock], sc = E.SCANNERS[st.scanner].name, pushTxt = st.push ? (st.push > 0 ? ' push ' + st.push : ' pull ' + -st.push) : '';
+  const title = `Film Lab ${s.short} ${sc}${pushTxt}`, txt = E.lut(st.stock, { push: st.push, scanner: st.scanner, trim: TRIM[st.expo] || 0, title }, 33);
+  const name = title.replace(/[^A-Za-z0-9]+/g, '_').replace(/_+$/, '') + '.cube';
+  saveFiles([new File([txt], name, { type: 'text/plain' })]);
 });
 $('#again').addEventListener('click', () => { pick.value = ''; document.body.dataset.step = 'start'; window.scrollTo(0, 0); });
 $('#back').addEventListener('click', () => { document.body.dataset.step = 'lab'; });

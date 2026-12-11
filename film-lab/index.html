@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Film Lab</title>
 <meta name="robots" content="noindex">
-<meta name="claude:search" content="A phone photo developer: pick photos, choose a film camera, load a film stock it takes, choose exposure, lab scan and border, then develop at full size and save. Dark darkroom styling with edge-printed film frames. Also known as a film filter, film emulation or LUT app.">
+<meta name="claude:search" content="A phone photo developer: pick photos, choose a film camera, load a film stock it takes, choose exposure, lab scan and border, then develop at full size and save, or save the look as a .cube LUT. Dark darkroom styling with edge-printed film frames. Also known as a film filter, film emulation or LUT app.">
 <meta name="description" content="Develop phone photos across 12 film cameras and 10 film stocks, on the phone itself.">
 <meta name="theme-color" content="#121110">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -68,6 +68,8 @@ h3 small{font-weight:400;opacity:.8}
 .seg{display:flex;background:#1d1b19;border:1px solid var(--line);border-radius:12px;padding:3px;gap:3px}
 .seg button{flex:1;min-height:44px;border:0;border-radius:9px;background:transparent;color:var(--ink);font:500 14px Archivo,sans-serif;cursor:pointer;padding:0 4px}
 .seg button[aria-pressed=true]{background:#3a3632;font-weight:600}
+.ghost{all:unset;box-sizing:border-box;display:flex;align-items:center;justify-content:center;width:100%;min-height:44px;border-radius:12px;border:1px solid var(--line);background:#1d1b19;color:var(--ink);font:600 15px Archivo,sans-serif;cursor:pointer}
+.ghost:focus-visible{outline:2px solid var(--edge);outline-offset:2px}
 .res img{display:block;width:100%;height:auto;border-radius:3px}
 /* results */
 #status{color:var(--mute);margin:0 0 16px;font-size:15px}
@@ -122,12 +124,15 @@ body[data-step=dev] #status::before{content:"";display:inline-block;width:8px;he
   <h3>Softness <small>scanned film is never phone-sharp</small></h3><div id="soft" class="seg"></div>
   <h3>Push / pull <small>push: more grain and contrast, darker shadows</small></h3><div id="push" class="seg"></div>
   <h3>Lab scan</h3><div id="scan" class="seg"></div>
+  <h3>Lab exposure <small>Auto keeps your photo's own brightness, as a lab prints each frame</small></h3><div id="expo" class="seg"></div>
   <h3>Flash <small>fires on-camera flash, with falloff</small></h3><div id="flash" class="seg"></div>
   <h3>Date stamp</h3><div id="date" class="seg"></div>
   <h3>Dust and scratches</h3><div id="dust" class="seg"></div>
   <h3>Light leak</h3><div id="leak" class="seg"></div>
   <h3>Shape <small>Original keeps your photo's own shape</small></h3><div id="frame" class="seg"></div>
   <h3>Border</h3><div id="border" class="seg"></div>
+  <h3>Use this look elsewhere <small>film, push, scan and exposure as a .cube LUT for Lightroom, CapCut, VN or Resolve. Colour and tone only: grain, halation and softness need the full develop.</small></h3>
+  <button id="lut" type="button" class="ghost">Save LUT</button>
 </section>
 
 <section class="done">

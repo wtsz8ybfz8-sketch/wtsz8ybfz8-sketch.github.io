@@ -133,8 +133,31 @@ check(h56.rms4 < c36.rms4 * 0.97, 'Hasselblad 6x6 shows measurably lower viewed 
 const p1100 = tileTest('contax_t2', 1100, 'portra400'), p4032 = tileTest('contax_t2', 4032, 'portra400'), q1100 = tileTest('contax_t2', 1100, 'cinestill800t'), q4032 = tileTest('contax_t2', 4032, 'cinestill800t');
 const rel = (a, b) => Math.abs(a - b) / b;
 check(rel(p1100.lum, p4032.lum) <= 0.015, '1100 px preview vs 4032 px export: mean luminance within 1.5%', `${(rel(p1100.lum, p4032.lum) * 100).toFixed(2)}%`);
-check(rel(p1100.rms, p4032.rms) <= 0.015, '1100 px preview vs 4032 px export: grain RMS (native pixels) within 1.5%', `${(rel(p1100.rms, p4032.rms) * 100).toFixed(2)}%  (${(p1100.rms * 255).toFixed(2)} vs ${(p4032.rms * 255).toFixed(2)} of 255)`);
+{ // a smaller render must look like the 4032 px export scaled down to that size, not like the same noise blown up
+  const p1008 = tileTest('contax_t2', 1008, 'portra400');
+  check(rel(p1008.rms, p4032.rms4) <= 0.15, '1008 px preview vs 4032 px export viewed at the same size (x4 downsample): grain RMS within 15%', `${(rel(p1008.rms, p4032.rms4) * 100).toFixed(1)}%  (${(p1008.rms * 255).toFixed(2)} vs ${(p4032.rms4 * 255).toFixed(2)} of 255; native 4032 px RMS ${(p4032.rms * 255).toFixed(2)})`); }
 check(rel(q1100.r50um, q4032.r50um) <= 0.015, '1100 px preview vs 4032 px export: halation spread (um) within 1.5%', `${(rel(q1100.r50um, q4032.r50um) * 100).toFixed(1)}%  (${q1100.r50um.toFixed(0)} vs ${q4032.r50um.toFixed(0)} um; radius is quantised to whole pixels, which is ${(1 / q1100.pxum).toFixed(0)} um per px at 1100)`);
+
+// ============ 4. auto lab exposure and LUT export
+console.log('\n== 4. auto lab exposure and LUT export ==');
+{ // a bright, high-key scene: the auto lab keeps the photo's own median brightness, the fixed v1 exposure lifts it
+  const W2 = 240, H2 = 160, scene = chart(W2, H2, (x, y) => (x < 120 ? [222, 196, 190] : y < 80 ? [140, 170, 205] : [96, 120, 70]));
+  const medY = (a) => { const v = []; for (let i = 0; i < W2 * H2; i++) v.push(lum(a[i * 4], a[i * 4 + 1], a[i * 4 + 2])); v.sort((p, q) => p - q); return v[v.length >> 1]; };
+  const src = medY(scene);
+  for (const stock of ['portra400', 'pro400h', 'gold', 'cinestill800t']) {
+    const fixed = noGrain(stock, () => dev(scene, W2, H2, 'contax_t2', stock, FULL)), auto = noGrain(stock, () => dev(scene, W2, H2, 'contax_t2', stock, { ...FULL, auto: true }));
+    const want = src + 0.04 * Math.max(0, E.STOCKS[stock].exposure_ev);
+    check(Math.abs(medY(auto) - want) <= 0.03, `${stock}: auto lab exposure lands the frame's median within 0.03 of the photo's own (+ the stock's airy bias)`, `source ${src.toFixed(3)}, target ${want.toFixed(3)}, auto ${medY(auto).toFixed(3)}, fixed v1 ${medY(fixed).toFixed(3)}`);
+  }
+  const a = noGrain('portra400', () => dev(scene, W2, H2, 'contax_t2', 'portra400', { ...FULL, auto: true, trim: -0.5 })), b = noGrain('portra400', () => dev(scene, W2, H2, 'contax_t2', 'portra400', { ...FULL, auto: true, trim: 0.5 }));
+  check(medY(a) < medY(b), 'auto lab exposure: the Darker / Brighter trim moves the print the right way', `${medY(a).toFixed(3)} < ${medY(b).toFixed(3)}`);
+}
+{ const txt = E.lut('portra400', { scanner: 'frontier' }, 17), rows = txt.trim().split('\n').filter((l) => /^[0-9.]+ [0-9.]+ [0-9.]+$/.test(l));
+  check(/LUT_3D_SIZE 17/.test(txt) && rows.length === 17 ** 3, '.cube export: header and 17^3 rows', `${rows.length} rows`);
+  const v = (i) => rows[i].split(' ').map(Number), blk = v(0), wht = v(rows.length - 1), g = v(8 + 8 * 17 + 8 * 289);
+  check(Math.max(...blk) < 0.12 && Math.min(...wht) > 0.85 && g[0] > 0.35 && g[0] < 0.65, '.cube export: black stays dark, white stays light, mid grey stays mid', `black ${blk.map((x) => x.toFixed(2))}, grey ${g.map((x) => x.toFixed(2))}, white ${wht.map((x) => x.toFixed(2))}`);
+  let mono = true; for (let i = 1; i < 17; i++) { const p0 = v((i - 1) * (1 + 17 + 289)), p1 = v(i * (1 + 17 + 289)); if (lum(...p1.map((x) => x * 255)) < lum(...p0.map((x) => x * 255)) - 1e-4) mono = false; }
+  check(mono, '.cube export: the neutral diagonal rises monotonically'); }
 
 console.log(`\n${passes} passed, ${fails} failed. Strips: ${OUT}/{wedge,colorchecker,neon}.png`);
 console.log('Method limits: 8-bit input, so +EV is reached with evTrim; synthetic charts, not scans: this proves the engine is internally physical, not that it matches a given stock.');
