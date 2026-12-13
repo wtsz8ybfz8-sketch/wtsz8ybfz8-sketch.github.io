@@ -68,18 +68,31 @@ async function jpeg(canvas, q, i, full) {
 }
 // ---- read a photo into the camera's frame (3:2 or 6x6) at a given long edge
 let firstBmp = null;   // a promise of the first photo's decoded bitmap, shared by the preview and the thumbnails
+// Draw part of a bitmap and read its pixels back. willReadFrequently keeps the canvas in memory rather than on the
+// graphics card: Chrome can hand back a blank (all transparent) read from a GPU canvas, which develops as flat black.
+function readPixels(bmp, sx, sy, sw, sh, w, h, cs) {
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  let ctx; try { ctx = c.getContext('2d', { colorSpace: cs, willReadFrequently: true }); } catch { ctx = c.getContext('2d', { willReadFrequently: true }); }
+  ctx.drawImage(bmp, sx, sy, sw, sh, 0, 0, w, h);
+  let d; try { d = ctx.getImageData(0, 0, w, h, { colorSpace: cs }); } catch { d = ctx.getImageData(0, 0, w, h); }
+  c.width = c.height = 0;
+  return d;
+}
+// a read where every pixel is the same (most often all transparent, or all black) means the browser drew nothing
+const flat = (d) => { const a = new Uint32Array(d.data.buffer, d.data.byteOffset, d.data.length >> 2), v = a[0]; for (let i = 1; i < a.length; i++) if (a[i] !== v) return false; return true; };
 async function frameOf(i, edge) {
   if (i === 0 && !firstBmp) firstBmp = createImageBitmap(files[0]);
   const bmp = i === 0 ? await firstBmp : await createImageBitmap(files[i]);
   const s = Math.min(1, edge / Math.max(bmp.width, bmp.height));
   const W = Math.round(bmp.width * s), H = Math.round(bmp.height * s), f = st.frame === 'camera' ? E.frameFor(W, H, BODIES[st.body].aspect) : { w: W, h: H, ox: 0, oy: 0 };   // Original keeps the photo's own shape
   const cs = meta[i].p3 ? 'display-p3' : 'srgb';   // read the file's own numbers, as filmcam.py does
-  const c = document.createElement('canvas'); c.width = f.w; c.height = f.h;
-  let ctx; try { ctx = c.getContext('2d', { colorSpace: cs }); } catch { ctx = c.getContext('2d'); }
-  ctx.drawImage(bmp, f.ox / s, f.oy / s, f.w / s, f.h / s, 0, 0, f.w, f.h);
-  let d; try { d = ctx.getImageData(0, 0, f.w, f.h, { colorSpace: cs }); } catch { d = ctx.getImageData(0, 0, f.w, f.h); }
+  let d = readPixels(bmp, f.ox / s, f.oy / s, f.w / s, f.h / s, f.w, f.h, cs);
   if (i !== 0 && bmp.close) bmp.close();
-  c.width = c.height = 0;
+  if (flat(d)) { // second try: let the decoder do the scaling, then copy without any resampling
+    const small = await createImageBitmap(files[i], { resizeWidth: W, resizeHeight: H, resizeQuality: 'high' });
+    d = readPixels(small, f.ox, f.oy, f.w, f.h, f.w, f.h, cs); if (small.close) small.close();
+    if (flat(d) && d.data[3] === 0) throw new Error('the browser gave back a blank copy of the photo');   // a truly one-colour photo still develops
+  }
   return { pixels: d.data, w: f.w, h: f.h, opts: { W, H, ox: f.ox, oy: f.oy, ev100: meta[i].ev100, p3: meta[i].p3, leak: st.leak === 'on', dateText: st.date === 'on' ? stamp(files[i].lastModified) : null } };
 }
 const blobOf = (c, q) => new Promise((ok) => c.toBlob(ok, 'image/jpeg', q));   // untagged: only for the sRGB 'before' picture
