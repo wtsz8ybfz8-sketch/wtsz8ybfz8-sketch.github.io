@@ -14,7 +14,7 @@ const jobs = new Map(); let worker;
 // if the developer crashes (most often a full-size photo running out of memory on a phone), fail what it held
 // and start a fresh one, so the next develop still works
 function startWorker() {
-  worker = new Worker('worker.js?v=20261221b');
+  worker = new Worker('worker.js?v=20261221c');
   worker.onmessage = (e) => { const j = jobs.get(e.data.id); jobs.delete(e.data.id); e.data.error ? j.no(new Error(e.data.error)) : j.ok(e.data); };
   worker.onerror = (e) => { e.preventDefault && e.preventDefault(); const err = new Error(e.message || 'the developer stopped'); for (const j of jobs.values()) j.no(err); jobs.clear(); worker.terminate(); startWorker(); };
 }

@@ -47,13 +47,13 @@ const STOCKS = {
  cinestill800t: { hlDesat: 0.25, name: 'CineStill 800T', short: 'CineStill 800T', edge: 'CINESTILL 800T', iso: 800, exposure_ev: 0, wb: [0.80, 0.94, 1.20],
   lo: [0.040, 0.062, 0.078], hi: [0.965, 0.950, 0.950], mid: [0.05, 0, -0.05], k_lo: 0.64, k_hi: 0.45, sat: 0.96,
   hues: [[140, 45, 18, 0.80, 0], [250, 40, -10, 0.95, 0], [55, 30, -4, 1.0, 0], [25, 25, -3, 1.08, 0]],
-  halation: [0.85, 0.006, [1, 0.22, 0.04]], adjacency: 0.15, grain: { um: 18, amp: 0.036, chroma: 0.50, coarse: 0.45 }, mono: null },
+  halation: [1.2, 0.006, [1, 0.22, 0.04]], adjacency: 0.15, grain: { um: 18, amp: 0.036, chroma: 0.50, coarse: 0.45 }, mono: null },
  pro400h: { hlDesat: 0.35, name: 'Fujifilm Pro 400H', short: 'Pro 400H', edge: 'FUJI 400H', iso: 400, exposure_ev: 1.0, wb: [0.98, 1, 1],
   lo: [0.075, 0.088, 0.086], hi: [0.950, 0.962, 0.952], mid: [0.05, -0.05, 0], k_lo: 0.52, k_hi: 0.38, sat: 0.84,
   hues: [[140, 50, 16, 0.80, 0.01], [250, 40, -12, 0.72, 0.02], [55, 30, -2, 0.94, 0.015], [25, 25, -6, 0.88, 0]],
   halation: [0.06, 0.004, [1, 0.45, 0.15]], adjacency: 0.12, grain: { um: 10, amp: 0.020, chroma: 0.30, coarse: 0.30 }, mono: null },
- gold: { hlDesat: 0.2, name: 'Kodak Gold (flash-scan tuned)', short: 'Gold', edge: 'KODAK GOLD 200', iso: 400, exposure_ev: 0.35, wb: [0.97, 1, 0.97],
-  lo: [0.012, 0.012, 0.008], hi: [0.960, 0.950, 0.905], mid: [0.03, -0.06, 0.06], k_lo: 0.85, k_hi: 0.50, sat: 1.05,
+ gold: { hlDesat: 0.2, name: 'Kodak Gold (flash-scan tuned)', short: 'Gold', edge: 'KODAK GOLD 200', iso: 200, exposure_ev: 0.35, wb: [0.97, 1, 0.97],
+  lo: [0.036, 0.032, 0.024], hi: [0.960, 0.950, 0.905], mid: [0.03, -0.06, 0.06], k_lo: 0.85, k_hi: 0.50, sat: 1.05,
   hues: [[95, 30, 0, 1.12, 0], [55, 35, 6, 0.86, 0], [180, 40, 0, 0.92, 0]],
   halation: [0.08, 0.004, [1, 0.45, 0.12]], adjacency: 0.2, grain: { um: 14, amp: 0.028, chroma: 0.40, coarse: 0.40 }, mono: null },
  ektar100: { hlDesat: 0.10, name: 'Kodak Ektar 100', short: 'Ektar 100', edge: 'KODAK EKTAR 100', iso: 100, exposure_ev: 0.2, wb: [1.01, 1, 0.98],
@@ -106,7 +106,7 @@ function urand(seed) { let a = seed >>> 0; return () => { a = (a + 0x6D2B79F5) >
 // date back: quartz LED imprint as a 7-segment coverage mask at the bottom right of the frame
 const SEG7 = { 0: 'abcdef', 1: 'bc', 2: 'abdeg', 3: 'abcdg', 4: 'bcfg', 5: 'acdfg', 6: 'acdefg', 7: 'abc', 8: 'abcdefg', 9: 'abcdfg' };
 function dateMask(text, w, h, big) {
-  const m = new Float32Array(w * h), Hd = big * 0.034, Wd = Hd * 0.56, t = Hd * 0.15, gap = Hd * 0.3;
+  const m = new Float32Array(w * h), Hd = big * 0.028, Wd = Hd * 0.56, t = Hd * 0.15, gap = Hd * 0.3;
   const rect = (a, b, c, d) => { const x0 = Math.max(0, Math.floor(a)), x1 = Math.min(w, Math.ceil(a + c)), y0 = Math.max(0, Math.floor(b)), y1 = Math.min(h, Math.ceil(b + d));
     for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) m[y * w + x] = 1; };
   let total = 0; for (const ch of text) total += ch === ' ' ? Wd * 0.55 : ch === "'" ? t * 1.6 + gap : Wd + gap;
@@ -225,6 +225,10 @@ function develop(rgba, w, h, bodyKey, stockKey, opts) {
       R[i] = r * m * cam.wb[0]; G[i] = g * m * cam.wb[1]; B[i] = b * m * cam.wb[2];
     }
   }
+  // 2b. phone photos arrive sharpened (bright/dark outlines on hair and edges). Film never saw that, so take most
+  // of the camera's unsharp mask back out first: subtract part of the finest detail band (~1.3 px at 12 MP).
+  { const sd = Math.max(0.5, 1.3 * big / REF_EDGE), kd = 0.6;
+    for (const C of [R, G, B]) { const b = gauss(C, w, h, sd); for (let i = 0; i < N; i++) { const v = C[i] - kd * (C[i] - b[i]); C[i] = v > 0 ? v : 0; } } }
   // 3. exposure
   const evTrim = Number.isFinite(o.evTrim) ? o.evTrim : 0;   // test-only exposure offset (verify-film.js); the app never sets it
   let ev = cam.exposure_ev - 0.4 * push + evTrim, flash = false; const fx = cam.fixed_exposure;   // push = shot a stop faster than box speed (darker negative), pull = slower
@@ -279,19 +283,27 @@ function develop(rgba, w, h, bodyKey, stockKey, opts) {
   // rises 10-90% over ~0.07% of the long edge, as measured on a real 35mm Portra 400 lab scan; 'Dreamy' adds diffusion.
   const SOFT = [[0, 0], [0.0001, 0.03], [0.00025, 0.06], [0.0009, 0.20]], [ss, sg] = SOFT[o.soft == null ? 2 : o.soft];
   if (ss) { R = blur(R, w, h, big * ss); G = blur(G, w, h, big * ss); B = blur(B, w, h, big * ss); }
-  if (sg) for (const C of [R, G, B]) { const b = blur(C, w, h, big * 0.010); for (let i = 0; i < N; i++) C[i] = C[i] * (1 - sg) + b[i] * sg; }
+  if (sg) for (const C of [R, G, B]) { const cp = C.map((v) => v > 1.2 ? 1.2 : v), b = blur(cp, w, h, big * 0.010); for (let i = 0; i < N; i++) C[i] = C[i] * (1 - sg) + b[i] * sg; }
   // 4c. exposures that happen inside the camera, on the film itself (no lens, so after the lens steps):
   // a light leak and the date-back LED. Both go in as linear exposure, so they ride the curve, halate and get grain.
   if (o.leak) {
-    const u = urand((o.seed || 1) ^ 0x1eaf), side = u() < 0.5, cxL = side ? 0 : w, cyL = h * (0.1 + 0.6 * u()), sc = 0.5 * big;
-    for (let y = 0, i = 0; y < h; y++) for (let x = 0; x < w; x++, i++) {
-      const dd = Math.hypot(x - cxL, (y - cyL) * 0.55) / sc, g = dd >= 1 ? 0 : Math.pow(1 - dd, 1.7) * 0.55;
-      if (g > 0) { R[i] += g; G[i] += g * 0.28; B[i] += g * 0.05; }
+    // a band of light coming in at one frame edge (worn back seal or door): it burns to yellow-white at the edge,
+    // falls off into the frame as red-orange (it reaches the red layer through the base), with brighter streaks.
+    const u = urand((o.seed || 1) ^ 0x1eaf), side = u() < 0.5, yc = h * (0.2 + 0.6 * u()), yspan = h * (0.35 + 0.4 * u()), depth = big * (0.10 + 0.08 * u());
+    const streaks = []; for (let k = 0; k < 3; k++) streaks.push([yc + (u() - 0.5) * yspan, h * (0.01 + 0.03 * u()), 0.6 + 0.8 * u()]);
+    for (let y = 0, i = 0; y < h; y++) {
+      const ty = (y - yc) / (yspan / 2), along = Math.exp(-0.5 * ty * ty * 2.2);
+      let st = 0; for (const [sy, sw, sa] of streaks) st += sa * Math.exp(-0.5 * ((y - sy) / sw) ** 2);
+      for (let x = 0; x < w; x++, i++) {
+        const dx = side ? x + ox : (W - 1 - (x + ox)), g = along * (1 + st) * Math.exp(-dx / depth) * 2.2;
+        if (g > 0.002) { R[i] += g; G[i] += g * 0.32; B[i] += g * 0.06; }
+      }
     }
   }
   if (o.dateText) {
-    const dm = dateMask(o.dateText, w, h, big), blurred = blur(dm, w, h, Math.max(0.5, big * 0.0004));
-    for (let i = 0; i < N; i++) { const v = 3.0 * blurred[i]; if (v > 0) { R[i] += v; G[i] += v * 0.30; B[i] += v * 0.04; } }
+    const dm = dateMask(o.dateText, w, h, big), blurred = blur(dm, w, h, Math.max(0.5, big * 0.00035)), glow = blur(dm, w, h, Math.max(1, big * 0.0025));
+    // projected through the film base from the back, so it reaches the red layer first: orange-red, soft-edged, with a faint glow
+    for (let i = 0; i < N; i++) { const v = 1.1 * blurred[i] + 0.3 * glow[i]; if (v > 0) { R[i] += v; G[i] += v * 0.14; B[i] += v * 0.01; } }
   }
   // 5. halation + bloom
   const [hs, hsig, hcol] = cam.halation;
