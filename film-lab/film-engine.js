@@ -352,6 +352,10 @@ function develop(rgba, w, h, bodyKey, stockKey, opts) {
   // 5c. grain fields, generated here and applied in density space inside the film loop below.
   // C-41 layer order: blue (yellow dye) is the fastest, coarsest layer; red the finest.
   const gr = Object.assign({}, cam.grain), rnd = rng(o.seed || 1);
+  // camera exposure (on the negative, before the lab) and expired film; see the display-space step after the scan tone
+  const ce = Math.max(-2, Math.min(3, +o.camEv || 0)), ex = Math.max(0, Math.min(3, Math.round(+o.expired || 0)));
+  if (!cam.reversal) gr.amp *= ce > 0 ? Math.max(0.75, 1 - 0.08 * ce) : Math.pow(2, -0.45 * ce);   // over: denser negative, finer-looking grain; under: the lab gains up a thin negative
+  gr.amp *= 1 + 0.35 * ex; if (ex) log.expired = ex;
   gr.amp *= Math.max(0.5, 1 + 0.28 * push); gr.um *= Math.max(0.5, 1 + 0.18 * push);   // pushed film clumps, pulled film is finer
   // Grain is calibrated on a 4032 px scan. A smaller render (preview, thumbnails, a small source photo) shows
   // what that scan looks like when it is scaled down to this size: finer, lower-RMS grain, not the same per-pixel
@@ -390,10 +394,32 @@ function develop(rgba, w, h, bodyKey, stockKey, opts) {
     log.lab_ev = +evA.toFixed(2);
     for (let i = 0; i < N; i++) { R[i] *= fA; G[i] *= fA; B[i] *= fA; }
   }
+  if (cam.reversal && ce) { const f = Math.pow(2, ce); for (let i = 0; i < N; i++) { R[i] *= f; G[i] *= f; B[i] *= f; } log.cam_ev = ce; }   // a slide keeps its exposure: over blows the highlights, under goes dark
+  // Expired film: speed loss, lower contrast and saturation, more grain, base fog; the cast differs by emulsion
+  // ("some moving toward the blue and others toward the magenta or the yellow", Pop Photo). Negative-film camera
+  // exposure: Dehancer's Portra 400 test: over holds shadow detail, highlights lean yellow-green and shadows cyan;
+  // under loses shadow detail, highlights lean red and shadows go cold.
+  const EXC = { gold: [0.010, 0.006, -0.020], ultramax400: [0.010, 0.006, -0.020], superia400: [0.012, -0.012, 0.006], pro400h: [0.012, -0.012, 0.006] };
+  const exc = cam.mono ? [0, 0, 0] : EXC[stockKey || body.stock] || [-0.010, -0.002, 0.016];
+  const camOver = !cam.reversal && ce > 0 ? ce : 0, camUnder = !cam.reversal && ce < 0 ? -ce : 0;
+  const disp = camOver || camUnder || ex ? (q) => {
+    let Y = q[0] * LR + q[1] * LG + q[2] * LB;
+    const sh = 1 - sstep(0, 0.45, Y), hi = sstep(0.55, 1, Y);
+    if (camOver) { const k = camOver, c = 1 - 0.05 * k, sat = 1 - 0.05 * k;
+      for (let c2 = 0; c2 < 3; c2++) q[c2] = Y + (q[c2] - Y) * sat;
+      for (let c2 = 0; c2 < 3; c2++) q[c2] = 0.5 + (q[c2] - 0.5) * c + 0.02 * k * sh;
+      q[0] += k * (0.004 * hi - 0.005 * sh); q[1] += k * 0.006 * hi; q[2] += k * (-0.010 * hi + 0.004 * sh); }
+    if (camUnder) { const m = camUnder, fog = 0.06 + 0.02 * m, wgt = sh * 0.35 * m;
+      for (let c2 = 0; c2 < 3; c2++) q[c2] = q[c2] * (1 - wgt) + fog * wgt;   // thin shadows print as a flat muddy grey
+      q[0] += m * (0.008 * hi - 0.006 * sh); q[2] += m * 0.010 * sh; }
+    if (ex) { Y = q[0] * LR + q[1] * LG + q[2] * LB; const c = 1 - 0.08 * ex, sat = 1 - 0.12 * ex, fog = 0.025 * ex;
+      for (let c2 = 0; c2 < 3; c2++) q[c2] = Y + (q[c2] - Y) * sat;
+      for (let c2 = 0; c2 < 3; c2++) q[c2] = 0.5 + (q[c2] - 0.5) * c + fog * (1 - q[c2]) + exc[c2] * ex * (0.6 + 0.4 * sh); }
+  } : null;
   for (let i = 0; i < N; i++) {
     px[0] = R[i]; px[1] = G[i]; px[2] = B[i]; film.a(px);
     let r = px[0], g = px[1], b = px[2];
-    px[0] = r; px[1] = g; px[2] = b; film.b(px); tone(px);
+    px[0] = r; px[1] = g; px[2] = b; film.b(px); tone(px); if (disp) disp(px);
     { // grain on the scanned print, in display values. Real scans keep grain in the shadows (measured on a CineStill 800T
       // night sky: about 0.4x the mid-tone grain) and in light greys, thinning only in the last highlights and blacks.
       const Yd = px[0] * LR + px[1] * LG + px[2] * LB;

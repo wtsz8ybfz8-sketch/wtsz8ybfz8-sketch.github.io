@@ -5,7 +5,7 @@ const $ = (s) => document.querySelector(s);
 const pick = $('#pick'), status = $('#status'), results = $('#results');
 const isTouch = matchMedia('(pointer: coarse)').matches;
 if (!isTouch) $('#save').textContent = 'Download';
-const st = { body: 'contax_t2', stock: 'portra400', scanner: 'frontier', push: 0, border: 'none', frame: 'camera', flash: 'auto', soft: 2, date: 'off', dust: 'off', leak: 'off', expo: 'auto' };
+const st = { body: 'contax_t2', stock: 'portra400', scanner: 'frontier', push: 0, border: 'none', frame: 'camera', flash: 'auto', soft: 2, date: 'off', dust: 'off', leak: 'off', expo: 'auto', camEv: 0, expired: 0 };
 try { Object.assign(st, JSON.parse(localStorage.getItem('filmlab3') || '{}')); } catch {}
 { const MOVED = { canon_ae1p: 'sureshot', flash_ps: 'natura', k1000: 'ae1', fm2: 'ae1' }; if (MOVED[st.body]) st.body = MOVED[st.body]; }   // cameras renamed or replaced 21 Dec 2026
 if (!BODIES[st.body]) st.body = 'contax_t2';
@@ -15,13 +15,13 @@ const jobs = new Map(); let worker;
 // if the developer crashes (most often a full-size photo running out of memory on a phone), fail what it held
 // and start a fresh one, so the next develop still works
 function startWorker() {
-  worker = new Worker('worker.js?v=20261221e');
+  worker = new Worker('worker.js?v=20261221f');
   worker.onmessage = (e) => { const j = jobs.get(e.data.id); jobs.delete(e.data.id); e.data.error ? j.no(new Error(e.data.error)) : j.ok(e.data); };
   worker.onerror = (e) => { e.preventDefault && e.preventDefault(); const err = new Error(e.message || 'the developer stopped'); for (const j of jobs.values()) j.no(err); jobs.clear(); worker.terminate(); startWorker(); };
 }
 startWorker();
 const run = (fr, seed, stock) => new Promise((ok, no) => { const id = ++jid; jobs.set(id, { ok, no });
-  worker.postMessage({ id, pixels: fr.pixels, w: fr.w, h: fr.h, body: st.body, stock: stock || st.stock, opts: { ...fr.opts, seed, scanner: st.scanner, push: st.push, flash: st.flash, soft: st.soft, auto: st.expo !== 'off', trim: TRIM[st.expo] || 0 } }, [fr.pixels.buffer]); });
+  worker.postMessage({ id, pixels: fr.pixels, w: fr.w, h: fr.h, body: st.body, stock: stock || st.stock, opts: { ...fr.opts, seed, scanner: st.scanner, push: st.push, camEv: st.camEv, expired: st.expired, flash: st.flash, soft: st.soft, auto: st.expo !== 'off', trim: TRIM[st.expo] || 0 } }, [fr.pixels.buffer]); });
 const save = () => { try { localStorage.setItem('filmlab3', JSON.stringify(st)); } catch {} };
 const TRIM = { dark: -0.5, bright: 0.5 };   // lab exposure: Darker / Brighter print half a stop either side of Auto
 const okStock = (b, s) => !BODIES[b].stocks || BODIES[b].stocks.includes(s);
@@ -168,7 +168,7 @@ function mulberry(a) { return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t =
 function seg(id, items, key) {
   $(id).innerHTML = items.map(([v, l]) => `<button type="button" data-v="${v}" aria-pressed="${String(st[key]) === String(v)}">${l}</button>`).join('');
   $(id).onclick = (e) => { const b = e.target.closest('button'); if (!b) return;
-    st[key] = (key === 'push' || key === 'soft') ? +b.dataset.v : b.dataset.v; save(); seg(id, items, key); preview(); if (!['border', 'date', 'dust', 'leak'].includes(key)) thumbs(); };
+    st[key] = (key === 'push' || key === 'soft' || key === 'camEv' || key === 'expired') ? +b.dataset.v : b.dataset.v; save(); seg(id, items, key); preview(); if (!['border', 'date', 'dust', 'leak'].includes(key)) thumbs(); };
 }
 function drawBodies() {
   $('#bodies').innerHTML = Object.entries(BODIES).map(([k, b]) => `<button type="button" class="body" data-k="${k}" aria-pressed="${k === st.body}"><b>${b.name}</b><small>${b.kind}</small></button>`).join('');
@@ -205,7 +205,7 @@ async function developPreview() {
     await new Promise((ok, no) => { img.onload = ok; img.onerror = () => no(new Error('the browser could not show the preview')); img.src = url; });
     if (prevUrl) URL.revokeObjectURL(prevUrl); prevUrl = url;
     if (g !== prevGen) return;
-    $('#pvCap').textContent = `${BODIES[st.body].name} · ${STOCKS[st.stock].name} · ${E.SCANNERS[st.scanner].name} scan${st.push ? ` · ${st.push > 0 ? '+' : '−'}${Math.abs(st.push)} stop` : ''} · hold to compare`;
+    $('#pvCap').textContent = `${BODIES[st.body].name} · ${STOCKS[st.stock].name} · ${E.SCANNERS[st.scanner].name} scan${st.push ? ` · ${st.push > 0 ? '+' : '−'}${Math.abs(st.push)} stop` : ''}${st.camEv ? ` · shot ${st.camEv > 0 ? '+' : '−'}${Math.abs(st.camEv)}` : ''}${st.expired ? ` · expired ${st.expired * 10} yrs` : ''} · hold to compare`;
   } catch (err) {
     if (g === prevGen) $('#pvCap').textContent = 'The preview could not be developed: ' + (err && err.message || err) + '. Tap a film to try again.';
   } finally {
@@ -236,6 +236,8 @@ drop.addEventListener('drop', (e) => e.dataTransfer?.files && loadFiles(e.dataTr
 seg('#scan', [['lab', 'As calibrated'], ['frontier', 'Frontier'], ['noritsu', 'Noritsu']], 'scanner');
 seg('#soft', [[0, 'Sharp'], [1, 'Light'], [2, 'Film'], [3, 'Dreamy']], 'soft');
 seg('#push', [[-1, 'Pull −1'], [0, 'Box speed'], [1, 'Push +1'], [2, 'Push +2']], 'push');
+seg('#camev', [[-2, '−2'], [-1, '−1'], [0, 'Metered'], [1, '+1'], [2, '+2'], [3, '+3']], 'camEv');
+seg('#expired', [[0, 'Fresh'], [1, '10 years'], [2, '20 years'], [3, '30 years']], 'expired');
 seg('#expo', [['dark', 'Darker'], ['auto', 'Auto'], ['bright', 'Brighter'], ['off', 'Off']], 'expo');
 seg('#flash', [['auto', 'Camera default'], ['off', 'Off'], ['on', 'Flash on']], 'flash');
 seg('#date', [['off', 'Off'], ['on', 'On']], 'date');
