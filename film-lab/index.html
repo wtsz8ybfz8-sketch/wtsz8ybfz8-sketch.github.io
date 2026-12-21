@@ -5,8 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Film Lab</title>
 <meta name="robots" content="noindex">
-<meta name="claude:search" content="A phone photo developer: pick photos, choose a film camera, load a film stock it takes, choose exposure, lab scan and border, then develop at full size and save, or save the look as a .cube LUT. Dark darkroom styling with edge-printed film frames. Also known as a film filter, film emulation or LUT app.">
-<meta name="description" content="Develop phone photos across 12 film cameras and 10 film stocks, on the phone itself.">
+<meta name="claude:search" content="A phone photo developer: pick photos, choose a film camera and a film stock it takes, fine-tune light, lab scan and frame, then export at Instagram post, story or full size into Photos, or save the look as a .cube LUT. Photo-first editor with a film strip, undo, saved looks, strength and split compare. Dark darkroom styling. Also known as a film filter, film emulation or LUT app.">
+<meta name="description" content="Develop phone photos through real film cameras and film stocks, on the phone itself.">
 <meta name="theme-color" content="#121110">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -18,21 +18,29 @@
 <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;600;800&family=Archivo+Narrow:wght@500;700&display=swap" rel="stylesheet">
 <style>
 /* Feeling: darkroom, tactile, unhurried; the photo is the only bright thing.
-   Job: get a photo developed in one look and into Photos.
-   Signature: your own photo on a contact sheet, six frames, edge-printed like a strip of negative. */
-:root{--bg:#121110;--ink:#f1ece4;--mute:#9c958b;--rebate:#050505;--edge:#e9a43b;--safe:#e0442e;--line:#2a2724;
+   Job: get a set of photos into one film look and into Photos or Instagram.
+   Signature: the film strip of your own photo in every stock, edge-printed like a negative. */
+:root{--bg:#121110;--ink:#f1ece4;--mute:#9c958b;--rebate:#050505;--edge:#e9a43b;--safe:#e0442e;--line:#2a2724;--panel:#171513;
   --sa-t:env(safe-area-inset-top);--sa-b:env(safe-area-inset-bottom)}
 *{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
-html{background:var(--bg)}
-body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Archivo,system-ui,sans-serif;
-  padding:calc(var(--sa-t) + 20px) 18px calc(var(--sa-b) + 110px);max-width:760px;margin-inline:auto;overflow-x:clip}
-header{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin-bottom:22px}
-h1{font-size:15px;font-weight:800;letter-spacing:.02em;margin:0}
-h1 i{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--safe);margin-right:8px;box-shadow:0 0 14px var(--safe)}
-#count{color:var(--mute);font-size:14px}
-.start h2{font-size:clamp(34px,10vw,52px);line-height:1.02;letter-spacing:-.02em;font-weight:800;margin:8px 0 14px;text-wrap:balance}
+html,body{background:var(--bg);height:100%}
+body{margin:0;color:var(--ink);font:16px/1.45 Archivo,system-ui,sans-serif;overflow-x:clip}
+button{font:inherit;color:inherit}
+.txt{all:unset;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;min-height:44px;min-width:44px;color:var(--ink)}
+.txt:focus-visible,.opt:focus-visible,.frame:focus-visible,.tool:focus-visible,.shot:focus-visible{outline:2px solid var(--edge);outline-offset:2px}
+.txt[disabled]{opacity:.3;cursor:default}
+svg{display:block}
+section{display:none}
+body[data-step=start] .start{display:block}
+body[data-step=edit] .edit{display:grid}
+
+/* start */
+.start{max-width:760px;margin:0 auto;padding:calc(var(--sa-t) + 20px) 18px calc(var(--sa-b) + 32px)}
+.brand{font-size:15px;font-weight:800;letter-spacing:.02em;margin:0 0 22px}
+.brand i{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--safe);margin-right:8px;box-shadow:0 0 14px var(--safe)}
+.start h1{font-size:clamp(34px,10vw,52px);line-height:1.02;letter-spacing:-.02em;font-weight:800;margin:8px 0 14px;text-wrap:balance}
 .start p{color:var(--mute);max-width:34ch;margin:0 0 28px}
-.drop{display:flex;flex-direction:column;justify-content:flex-end;min-height:min(56vh,440px);padding:22px;border-radius:6px;cursor:pointer;
+.drop{display:flex;flex-direction:column;justify-content:flex-end;min-height:min(56vh,440px);padding:22px;cursor:pointer;
   background:repeating-linear-gradient(90deg,var(--rebate) 0 14px,transparent 14px 22px) top/100% 10px no-repeat,
              repeating-linear-gradient(90deg,var(--rebate) 0 14px,transparent 14px 22px) bottom/100% 10px no-repeat,#1c1a18;
   border:1px solid var(--line);position:relative}
@@ -41,115 +49,145 @@ h1 i{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(
 .drop:focus-within{outline:2px solid var(--edge);outline-offset:3px}
 .drop.drag{border-color:var(--edge);background-color:#24211e}
 #pick{position:absolute;inset:0;opacity:0;width:100%;height:100%;cursor:pointer}
-.looks{display:flex;flex-wrap:wrap;gap:6px 14px;margin-top:22px;color:var(--mute);font:500 13px 'Archivo Narrow',sans-serif;letter-spacing:.04em;text-transform:uppercase}
-/* lab */
-.pv{position:relative;margin:0 0 6px;background:#000;border-radius:3px;overflow:hidden;touch-action:pan-y;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;min-height:200px;cursor:pointer}
-.pv img{display:block;width:100%;height:auto;max-height:56vh;object-fit:contain}
-.pv .before{position:absolute;inset:0;height:100%;object-fit:contain;background:#000;opacity:0;transition:opacity .12s}
-.pv.show .before{opacity:1}
-.pv.busy #pvAfter{opacity:.85;transition:opacity .2s}
-.pv.busy figcaption::before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--safe);margin-right:7px;vertical-align:1px;animation:p 1s ease-in-out infinite alternate}
-/* phones: the preview stays in view while you scroll the cameras and films */
-@media (max-width:959px){.pv{position:sticky;top:calc(var(--sa-t) + 4px);z-index:5;box-shadow:0 10px 18px -6px var(--bg)}.pv img{max-height:min(40vh,62vw)}}
-.pv figcaption{position:absolute;left:0;right:0;bottom:0;padding:18px 10px 8px;font-size:12px;color:#ddd6cc;background:linear-gradient(transparent,rgba(0,0,0,.7))}
-h3{font-size:13px;font-weight:600;color:var(--mute);margin:22px 0 8px}
-h3 small{font-weight:400;opacity:.8}
-.rail{display:flex;gap:8px;overflow-x:auto;scroll-snap-type:x mandatory;margin:0 -18px;padding:0 18px 4px;scrollbar-width:none}
-.rail::-webkit-scrollbar{display:none}
-.body{all:unset;flex:none;scroll-snap-align:start;cursor:pointer;min-height:44px;padding:10px 14px;border-radius:10px;background:#1d1b19;border:1px solid var(--line);display:flex;flex-direction:column;gap:1px}
-.body b{font-size:15px;font-weight:600;white-space:nowrap}.body small{font-size:12px;color:var(--mute);white-space:nowrap}
-.body[aria-pressed=true]{background:var(--ink);color:#111;border-color:var(--ink)}.body[aria-pressed=true] small{color:#55504a}
-.stocks{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:3px;background:var(--rebate);padding:3px;border-radius:4px}
-.frame{all:unset;cursor:pointer;display:block;background:var(--rebate);padding:6px 5px 8px;position:relative;border-radius:2px}
-.frame[aria-pressed=true]{box-shadow:inset 0 0 0 2px var(--edge)}
-.frame:focus-visible,.body:focus-visible,.seg button:focus-visible{outline:2px solid var(--edge);outline-offset:2px}
-.frame b{display:block;font:700 11px 'Archivo Narrow',sans-serif;letter-spacing:.06em;color:var(--edge);padding-top:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-transform:uppercase}
-.pic{display:block;aspect-ratio:3/2;background:#1d1b19;overflow:hidden}.pic.sq{aspect-ratio:1}
-.pic img{width:100%;height:100%;object-fit:cover;display:block}
+.start .counts{margin:18px 0 0;color:var(--mute);font:500 13px 'Archivo Narrow',sans-serif;letter-spacing:.04em;text-transform:uppercase}
+
+/* editor: phone first, the photo takes what's left after the bars */
+.edit{height:100dvh;grid-template-rows:auto auto minmax(0,1fr) auto auto;grid-template-columns:minmax(0,1fr);padding:var(--sa-t) 0 0}
+.top{display:flex;align-items:center;justify-content:space-between;padding:0 4px;height:48px}
+.top .mid{display:flex;align-items:center}
+.top .back{padding:0 10px;font-weight:600;font-size:15px}
+#export{padding:0 12px;font-weight:800;color:var(--safe);font-size:16px}
+#star[aria-pressed=true] path{fill:var(--edge);stroke:var(--edge)}
+#split[aria-pressed=true]{color:var(--edge)}
+.shots{display:flex;gap:4px;overflow-x:auto;padding:0 10px 6px;scrollbar-width:none}
+.shots[hidden]{display:none}
+.shots::-webkit-scrollbar{display:none}
+.shot{all:unset;cursor:pointer;flex:none;width:44px;height:44px;background:#000 center/cover;opacity:.5;position:relative}
+.shot[aria-current=true]{opacity:1;box-shadow:inset 0 0 0 2px var(--ink)}
+.shot small{position:absolute;right:3px;bottom:1px;font:700 10px 'Archivo Narrow',sans-serif;color:#fff;text-shadow:0 0 3px #000}
+.stage{position:relative;margin:0;background:#000;overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;display:grid;place-items:center}
+.stage img{grid-area:1/1;max-width:100%;max-height:100%;object-fit:contain;display:block}
+#before{opacity:0}
+.stage.hold #before{opacity:1}
+.stage.split #before{opacity:1;clip-path:inset(0 calc(100% - var(--x,50%)) 0 0)}
+.line{display:none;position:absolute;top:0;bottom:0;left:var(--lx,50%);width:2px;margin-left:-1px;background:var(--ink);pointer-events:none}
+.line::after{content:"";position:absolute;top:50%;left:50%;width:22px;height:22px;margin:-11px 0 0 -11px;border-radius:50%;background:var(--ink);box-shadow:0 1px 6px #000}
+.stage.split .line{display:block}
+.tag{position:absolute;bottom:8px;font:600 11px Archivo,sans-serif;color:#eee;text-shadow:0 0 4px #000;display:none;pointer-events:none}
+.stage.split .tag{display:block}.tag.l{left:10px}.tag.r{right:10px}
+.cap{position:absolute;left:0;top:0;right:0;padding:8px 10px 22px;font-size:12px;color:#f1ece4;text-shadow:0 1px 3px #000;background:linear-gradient(rgba(0,0,0,.62),rgba(0,0,0,0));pointer-events:none}
+.stage.busy .cap::before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--safe);margin-right:7px;vertical-align:1px;animation:p 1s ease-in-out infinite alternate}
+@keyframes p{to{opacity:.25}}
+.panel{background:var(--panel);height:184px;overflow-y:auto;overscroll-behavior:contain;padding:10px 0 4px}
+.row{padding:0 14px 6px}
+.row h2{margin:0;font:600 11px 'Archivo Narrow',sans-serif;letter-spacing:.06em;text-transform:uppercase;color:var(--mute)}
+.opts{display:flex;gap:2px 18px;overflow-x:auto;scrollbar-width:none;margin:0 -14px;padding:0 14px}
+.opts::-webkit-scrollbar{display:none}
+.opt{all:unset;cursor:pointer;flex:none;min-height:40px;display:flex;flex-direction:column;justify-content:center;color:var(--mute);font-size:15px;white-space:nowrap;position:relative}
+.opt small{font-size:11px;color:var(--mute);opacity:.85;font-weight:400}
+.opt[aria-pressed=true]{color:var(--ink);font-weight:600}
+.opt[aria-pressed=true]::after{content:"";position:absolute;left:0;right:0;bottom:3px;height:2px;background:var(--safe)}
+.opt.cam{min-height:52px;padding-bottom:6px}
+.strip{display:flex;gap:3px;overflow-x:auto;scrollbar-width:none;background:var(--rebate);padding:4px;margin:0 10px}
+.strip::-webkit-scrollbar{display:none}
+.frame{all:unset;cursor:pointer;flex:none;width:76px;padding:0;background:var(--rebate)}
+.frame .pic{--h:51px;display:block;height:var(--h);background:#1d1b19;overflow:hidden}
+.frame .pic img{width:100%;height:100%;object-fit:cover;display:block}
+.frame .pic[style]{width:calc(var(--h) * var(--ar));margin:0 auto}
+.frame b{display:block;font:700 10px 'Archivo Narrow',sans-serif;letter-spacing:.05em;color:var(--edge);padding:4px 3px 5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-transform:uppercase}
+.frame.look b{color:var(--ink)}
+.frame b{position:relative}
+.frame[aria-pressed=true] b{color:var(--ink)}
+.frame[aria-pressed=true] b::after{content:"";position:absolute;left:3px;right:3px;bottom:0;height:2px;background:var(--safe)}
 .wait{display:block;height:100%;background:linear-gradient(100deg,#1d1b19 30%,#2a2724 50%,#1d1b19 70%) 0 0/300% 100%;animation:w 1.4s linear infinite}
 @keyframes w{to{background-position:-300% 0}}
-.seg{display:flex;background:#1d1b19;border:1px solid var(--line);border-radius:12px;padding:3px;gap:3px}
-.seg button{flex:1;min-height:44px;border:0;border-radius:9px;background:transparent;color:var(--ink);font:500 14px Archivo,sans-serif;cursor:pointer;padding:0 4px}
-.seg button[aria-pressed=true]{background:#3a3632;font-weight:600}
-.ghost{all:unset;box-sizing:border-box;display:flex;align-items:center;justify-content:center;width:100%;min-height:44px;border-radius:12px;border:1px solid var(--line);background:#1d1b19;color:var(--ink);font:600 15px Archivo,sans-serif;cursor:pointer}
-.ghost:focus-visible{outline:2px solid var(--edge);outline-offset:2px}
-.res img{display:block;width:100%;height:auto;border-radius:3px}
-/* results */
-#status{color:var(--mute);margin:0 0 16px;font-size:15px}
-.res{margin:0 0 22px}
-.cmp{position:relative;border-radius:3px;overflow:hidden;background:#000;touch-action:pan-y;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
-.cmp img{display:block;width:100%;height:auto}
-.cmp .before{position:absolute;inset:0;height:100%;object-fit:cover;opacity:0;transition:opacity .12s}
-.cmp.show .before{opacity:1}
-figcaption{color:var(--mute);font-size:13px;margin-top:8px}
-.bar{position:fixed;left:0;right:0;bottom:0;padding:12px 18px calc(var(--sa-b) + 12px);background:linear-gradient(transparent,var(--bg) 30%);display:flex;gap:10px;justify-content:center}
-.bar button{font:600 16px Archivo,sans-serif;min-height:50px;border-radius:25px;padding:0 22px;border:0;cursor:pointer}
-#save{background:var(--ink);color:#111;flex:1;max-width:340px}
-#again,#back{background:#2a2724;color:var(--ink)}
-.bar button:focus-visible{outline:2px solid var(--edge);outline-offset:2px}
-section,.bar{display:none}
-body[data-step=start] .start,body[data-step=lab] .lab,body[data-step=dev] .done,body[data-step=done] .done{display:block}
-body[data-step=done] .donebar,body[data-step=lab] .labbar{display:flex}
-#go{background:var(--ink);color:#111;flex:1;max-width:340px}
-body[data-step=dev] #status::before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--safe);margin-right:8px;animation:p 1s ease-in-out infinite alternate}
-@keyframes p{to{opacity:.25}}
+.slide{display:flex;align-items:center;gap:12px;padding:2px 14px 0}
+.slide label{font-size:13px;color:var(--mute);flex:none;width:92px}
+.slide output{font-size:13px;width:42px;text-align:right;font-variant-numeric:tabular-nums}
+input[type=range]{flex:1;accent-color:var(--ink);height:40px;margin:0}
+.note{font-size:12px;color:var(--mute);padding:0 14px 8px;margin:0}
+.tools{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));background:var(--panel);border-top:1px solid var(--line);padding:2px 4px calc(var(--sa-b) + 4px)}
+.tool{all:unset;cursor:pointer;display:flex;flex-direction:column;align-items:center;gap:3px;padding:7px 0 7px;color:var(--mute);font-size:11px;position:relative}
+.tool svg{width:22px;height:22px}
+.tool[aria-selected=true]{color:var(--ink);font-weight:600}
+.tool[aria-selected=true]::after{content:"";position:absolute;bottom:1px;width:18px;height:2px;background:var(--safe)}
+
+/* export sheet */
+.sheet{position:fixed;inset:0;display:none;z-index:20;background:rgba(0,0,0,.55)}
+.sheet.open{display:flex;align-items:flex-end;justify-content:center}
+.sheet .in{width:100%;max-width:520px;background:#1b1917;padding:12px 18px calc(var(--sa-b) + 14px);border-top:1px solid var(--line)}
+.sheet .hd{font-size:17px;font-weight:800;margin:0 0 4px;display:flex;justify-content:space-between;align-items:center}
+.size{all:unset;cursor:pointer;display:flex;justify-content:space-between;align-items:center;width:100%;box-sizing:border-box;min-height:48px;border-bottom:1px solid var(--line);font-size:15px;color:var(--mute)}
+.size span{font-size:13px;font-variant-numeric:tabular-nums}
+.size[aria-pressed=true]{font-weight:600;color:var(--ink)}
+.size[aria-pressed=true] span{color:var(--safe)}
+.size:focus-visible,.go:focus-visible{outline:2px solid var(--edge);outline-offset:2px}
+.sheet .row{padding:10px 0 0}.sheet .opts{margin:0;padding:0}
+.go{all:unset;box-sizing:border-box;cursor:pointer;display:flex;align-items:center;justify-content:center;width:100%;min-height:50px;margin-top:14px;background:var(--ink);color:#111;font-weight:800;font-size:16px}
+.go[aria-disabled=true]{background:#3a3632;color:var(--mute);cursor:default}
+#exStatus{font-size:13px;color:var(--mute);margin:8px 0 0;min-height:20px}
+#lut{font-size:14px;color:var(--mute);text-decoration:underline;text-underline-offset:3px}
+
 @media (min-width:960px){
-  body{max-width:1180px;padding-inline:32px}
-  body[data-step=lab] .lab{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(340px,0.85fr);gap:32px;align-items:start}
-  .pv{grid-column:1;position:sticky;top:24px;margin:0}
-  .pv img{max-height:74vh}
-  .lab > :not(.pv){grid-column:2}
-  .lab h3:first-of-type{margin-top:0}
-  .rail{flex-wrap:wrap;overflow-x:visible;margin:0;padding:0}
-  #results{display:grid;grid-template-columns:repeat(auto-fit,minmax(380px,1fr));gap:24px}
-  .res{margin:0}
+  .edit{grid-template-columns:minmax(0,1fr) 400px;grid-template-rows:auto auto minmax(0,1fr);padding:0}
+  .top{grid-column:1/-1;border-bottom:1px solid var(--line);padding:0 12px}
+  .shots{grid-column:1;grid-row:2;padding:10px 16px 0}
+  .stage{grid-column:1;grid-row:3;margin:12px 16px 16px}
+  .tools{grid-column:2;grid-row:2;border-top:0;border-left:1px solid var(--line);border-bottom:1px solid var(--line);padding:6px 8px 0}
+  .panel{grid-column:2;grid-row:3;height:auto;border-left:1px solid var(--line);padding-top:14px}
+  .strip{flex-wrap:wrap}
+  .frame{width:88px}.frame .pic{--h:59px}
+  .sheet.open{align-items:center}
 }
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style>
 </head>
 <body data-step="start">
-<header><h1><i></i>Film Lab</h1><span id="count"></span></header>
 
 <section class="start">
-  <h2>Your photos, developed on film.</h2>
+  <p class="brand"><i></i>Film Lab</p>
+  <h1>Your photos, developed on film.</h1>
   <p>Choose a camera, load a film it takes, pick how the lab scans it. It all happens on this phone. Nothing is uploaded.</p>
   <label class="drop"><input id="pick" type="file" accept="image/*" multiple>
-    <b>Choose photos</b><span>One or a whole batch</span></label>
-  <div class="looks"><span>12 cameras</span><span>13 films</span><span>3 lab scans</span><span>4 borders</span></div>
+    <b>Choose photos</b><span>One or a whole shoot</span></label>
+  <p class="counts" id="counts"></p>
 </section>
 
-<section class="lab">
-  <figure id="pv" class="pv"><img id="pvAfter" alt="Preview in the chosen camera and film"><img id="pvBefore" class="before" alt="Original photo"><figcaption id="pvCap">Developing a preview…</figcaption></figure>
-  <h3>Camera</h3>
-  <div id="bodies" class="rail"></div>
-  <h3>Film <small>only what that camera can load</small></h3>
-  <div id="stocks" class="stocks"></div>
-  <h3>Softness <small>scanned film is never phone-sharp</small></h3><div id="soft" class="seg"></div>
-  <h3>Push / pull <small>push: more grain and contrast, darker shadows</small></h3><div id="push" class="seg"></div>
-  <h3>Camera exposure <small>on the negative: over gives soft pastel colour and lifted shadows, under gives muddy shadows and more grain. Slide film keeps it as shot.</small></h3><div id="camev" class="seg"></div>
-  <h3>Expired film <small>older film: lower contrast, foggy shadows, colour shift, more grain</small></h3><div id="expired" class="seg"></div>
-  <h3>Lab scan</h3><div id="scan" class="seg"></div>
-  <h3>Lab exposure <small>Auto keeps your photo's own brightness, as a lab prints each frame</small></h3><div id="expo" class="seg"></div>
-  <h3>Flash <small>fires on-camera flash, with falloff</small></h3><div id="flash" class="seg"></div>
-  <h3>Date stamp</h3><div id="date" class="seg"></div>
-  <h3>Dust and scratches</h3><div id="dust" class="seg"></div>
-  <h3>Light leak</h3><div id="leak" class="seg"></div>
-  <h3>Shape <small>Original keeps your photo's own shape</small></h3><div id="frame" class="seg"></div>
-  <h3>Border</h3><div id="border" class="seg"></div>
-  <h3>Use this look elsewhere <small>film, push, scan, lab exposure, camera exposure and expired film as a .cube LUT for Lightroom, CapCut, VN or Resolve. Colour and tone only: grain, halation and softness need the full develop.</small></h3>
-  <button id="lut" type="button" class="ghost">Save LUT</button>
+<section class="edit" aria-label="Editor">
+  <header class="top">
+    <button class="txt back" id="photos" type="button" aria-label="Back to choosing photos">‹ Photos</button>
+    <div class="mid">
+      <button class="txt" id="undo" type="button" aria-label="Undo" disabled><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-3"/></svg></button>
+      <button class="txt" id="redo" type="button" aria-label="Redo" disabled><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m15 14 5-5-5-5"/><path d="M20 9H9a5 5 0 0 0 0 10h3"/></svg></button>
+      <button class="txt" id="star" type="button" aria-pressed="false" aria-label="Save this look"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="m12 3.5 2.6 5.4 5.9.8-4.3 4.1 1 5.9-5.2-2.8-5.2 2.8 1-5.9-4.3-4.1 5.9-.8z"/></svg></button>
+      <button class="txt" id="split" type="button" aria-pressed="false" aria-label="Split compare with the original"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3.5" y="5" width="17" height="14"/><path d="M12 2.5v19"/></svg></button>
+    </div>
+    <button class="txt" id="export" type="button">Export</button>
+  </header>
+  <div class="shots" id="shots" hidden></div>
+  <figure class="stage" id="stage">
+    <img id="after" alt="Your photo in the chosen camera and film">
+    <img id="before" alt="Original photo">
+    <span class="line"></span><span class="tag l">Original</span><span class="tag r" id="tagR"></span>
+    <figcaption class="cap" id="cap">Developing…</figcaption>
+  </figure>
+  <div class="panel" id="panel"></div>
+  <nav class="tools" id="tools" role="tablist" aria-label="Tools"></nav>
 </section>
 
-<section class="done">
-  <h2>Developed</h2>
-  <p id="status"></p>
-  <div id="results"></div>
-</section>
+<div class="sheet" id="sheet" role="dialog" aria-modal="true" aria-labelledby="exTitle">
+  <div class="in">
+    <p class="hd"><span id="exTitle">Export</span><button class="txt" id="exClose" type="button" aria-label="Close">✕</button></p>
+    <div id="sizes"></div>
+    <div class="row" id="fitRow"><h2>Fit</h2><div class="opts" id="fit"></div></div>
+    <div class="row" id="matRow"><h2>Backing</h2><div class="opts" id="mat"></div></div>
+    <button class="go" id="saveAll" type="button" aria-disabled="true">Preparing…</button>
+    <p id="exStatus" aria-live="polite"></p>
+    <button class="txt" id="lut" type="button">Save this look as a LUT file</button>
+  </div>
+</div>
 
-<div class="bar labbar"><button id="go" type="button">Develop</button></div>
-<div class="bar donebar"><button id="back" type="button">Looks</button><button id="save" type="button">Save to Photos</button><button id="again" type="button">New</button></div>
-
-<script src="film-engine.js?v=20261221h"></script>
-<script src="app.js?v=20261221h"></script>
+<script src="film-engine.js?v=20261221i"></script>
+<script src="editor.js?v=20261221i"></script>
 </body>
 </html>

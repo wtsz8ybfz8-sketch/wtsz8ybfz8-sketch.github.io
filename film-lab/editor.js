@@ -1,0 +1,508 @@
+{
+const E = FilmEngine, BODIES = E.BODIES, STOCKS = E.STOCKS;
+const MAX_EDGE = 4032;            // iPhone 12MP width; Safari caps a canvas at 16.7MP
+const $ = (s) => document.querySelector(s);
+const isTouch = matchMedia('(pointer: coarse)').matches;
+const TRIM = { dark: -0.5, bright: 0.5 };   // lab exposure: Darker / Brighter print half a stop either side of Auto
+const NUM = new Set(['push', 'soft', 'camEv', 'expired', 'strength']);
+const LOOK_KEYS = ['body', 'stock', 'scanner', 'push', 'soft', 'camEv', 'expired', 'expo', 'flash', 'date', 'dust', 'leak', 'frame', 'border', 'strength'];
+const st = { body: 'contax_t2', stock: 'portra400', scanner: 'frontier', push: 0, border: 'none', frame: 'camera', flash: 'auto', soft: 2, date: 'off', dust: 'off', leak: 'off', expo: 'auto', camEv: 0, expired: 0, strength: 100 };
+try { Object.assign(st, JSON.parse(localStorage.getItem('filmlab3') || '{}')); } catch {}
+{ const MOVED = { canon_ae1p: 'sureshot', flash_ps: 'natura', k1000: 'ae1', fm2: 'ae1' }; if (MOVED[st.body]) st.body = MOVED[st.body]; }   // cameras renamed or replaced 21 Dec 2026
+if (!BODIES[st.body]) st.body = 'contax_t2';
+const okStock = (b, s) => !!STOCKS[s] && (!BODIES[b].stocks || BODIES[b].stocks.includes(s));
+if (!okStock(st.body, st.stock)) st.stock = BODIES[st.body].stock;
+let looks = []; try { looks = JSON.parse(localStorage.getItem('filmlab-looks') || '[]').filter((l) => BODIES[l.body] && okStock(l.body, l.stock)); } catch {}
+const save = () => { try { localStorage.setItem('filmlab3', JSON.stringify(st)); localStorage.setItem('filmlab-looks', JSON.stringify(looks)); } catch {} };
+let files = [], meta = [], trims = [], cur = 0, tool = 'film';
+$('#counts').textContent = `${Object.keys(BODIES).length} cameras · ${Object.keys(STOCKS).length} films · ${Object.keys(E.SCANNERS).length} lab scans`;
+
+// ---- developers. Each lane is its own worker, so the preview never waits behind thumbnails or exports.
+// A lane can be cancelled: work that is out of date is stopped, not left running.
+const CANCELLED = 'cancelled';
+class Lane {
+  constructor() { this.jid = 0; this.start(); }
+  start() {
+    this.w = new Worker('worker.js?v=20261221i'); this.jobs = new Map();
+    this.w.onmessage = (e) => { const j = this.jobs.get(e.data.id); if (!j) return; this.jobs.delete(e.data.id); e.data.error ? j.no(new Error(e.data.error)) : j.ok(e.data); };
+    // the developer crashed (most often a full-size photo running out of memory): fail what it held, start a fresh one
+    this.w.onerror = (e) => { e.preventDefault && e.preventDefault(); const err = new Error(e.message || 'the developer stopped'); this.fail(err); this.w.terminate(); this.start(); };
+  }
+  fail(err) { for (const j of this.jobs.values()) j.no(err); this.jobs.clear(); }
+  cancel() { if (!this.jobs.size) return; this.w.terminate(); this.fail(new Error(CANCELLED)); this.start(); }
+  run(fr, s, seed, trim) {
+    return new Promise((ok, no) => { const id = ++this.jid; this.jobs.set(id, { ok, no });
+      this.w.postMessage({ id, pixels: fr.pixels, w: fr.w, h: fr.h, body: s.body, stock: s.stock,
+        opts: { ...fr.opts, seed, scanner: s.scanner, push: s.push, camEv: s.camEv, expired: s.expired, flash: s.flash, soft: s.soft, auto: s.expo !== 'off', trim: (TRIM[s.expo] || 0) + (trim || 0) } }, [fr.pixels.buffer]); });
+  }
+}
+const pvLane = new Lane(), thLane = new Lane();
+const cancelled = (err) => err && err.message === CANCELLED;
+
+// ---- JPEG metadata: EXIF exposure (FunSaver's fixed shutter), the EXIF block to keep, P3 profile
+function readMeta(buf) {
+  const v = new DataView(buf), m = { ev100: null, app1: null, p3: false, icc: [] };
+  if (v.byteLength < 4 || v.getUint16(0) !== 0xFFD8) return m;
+  let p = 2;
+  while (p + 4 < v.byteLength) {
+    if (v.getUint8(p) !== 0xFF) break;
+    const mk = v.getUint8(p + 1), len = v.getUint16(p + 2);
+    if (mk === 0xDA) break;
+    if (mk === 0xE1 && v.getUint32(p + 4) === 0x45786966 && !m.app1) { m.app1 = new Uint8Array(buf.slice(p, p + 2 + len)); m.ev100 = exifEv(v, p + 10); }
+    if (mk === 0xE2) { const s = new Uint8Array(buf, p + 4, len - 2); m.p3 = m.p3 || hasP3(s); if (String.fromCharCode(...s.subarray(0, 11)) === 'ICC_PROFILE') m.icc.push(new Uint8Array(buf.slice(p, p + 2 + len))); }
+    p += 2 + len;
+  }
+  return m;
+}
+function hasP3(s) { let a = ''; for (let i = 0; i < s.length; i++) a += String.fromCharCode(s[i]); return /Display P3/.test(a) || /Display P3/.test(a.replace(/\0/g, '')); }
+function exifEv(v, t) {
+  try {
+    const le = v.getUint16(t) === 0x4949, u16 = (o) => v.getUint16(t + o, le), u32 = (o) => v.getUint32(t + o, le);
+    const tags = (ifd) => { const n = u16(ifd), r = {}; for (let i = 0; i < n; i++) { const e = ifd + 2 + i * 12; r[u16(e)] = e; } return r; };
+    const ifd0 = tags(u32(4)); if (!ifd0[0x8769]) return null;
+    const ex = tags(u32(ifd0[0x8769] + 8)), rat = (e) => { const o = u32(e + 8); return u32(o) / u32(o + 4); };
+    const T = rat(ex[0x829A]), Nf = rat(ex[0x829D]), iso = u16(ex[0x8827] + 8);
+    return Math.log2(Nf * Nf / T) - Math.log2(iso / 100);
+  } catch { return null; }
+}
+function exifUpright(app1) {
+  const b = app1.slice(), v = new DataView(b.buffer), t = 10, le = v.getUint16(t) === 0x4949;
+  try { const ifd = t + v.getUint32(t + 4, le), n = v.getUint16(ifd, le);
+    for (let i = 0; i < n; i++) { const e = ifd + 2 + i * 12; if (v.getUint16(e, le) === 0x0112) v.setUint16(e + 8, 1, le); } } catch {}
+  return b;
+}
+// every JPEG we hand out carries the source's colour profile when the pixels are Display P3,
+// so the wide-gamut numbers the engine wrote are read as P3 and not as sRGB. Exports also keep the original EXIF (date).
+async function jpeg(canvas, q, i, full) {
+  const blob = await new Promise((ok) => canvas.toBlob(ok, 'image/jpeg', q)), m = meta[i];
+  if (!blob) throw new Error('the browser could not encode the photo');
+  const parts = []; if (full && m.app1) parts.push(exifUpright(m.app1)); if (m.p3 && m.icc.length) parts.push(...m.icc);
+  if (!parts.length) return blob;
+  const j = new Uint8Array(await blob.arrayBuffer());
+  return new Blob([j.subarray(0, 2), ...parts, j.subarray(2)], { type: 'image/jpeg' });
+}
+
+// ---- read a photo into the camera's frame at a given size
+// The photo on screen stays decoded, so a tap never decodes the full photo again.
+let curBmp = null, curBmpFor = -1;
+function bitmapOf(i) {
+  if (i === curBmpFor) return curBmp;
+  if (curBmp) curBmp.then((b) => b.close && b.close(), () => {});
+  curBmpFor = i; curBmp = createImageBitmap(files[i]); return curBmp;
+}
+// Draw part of a bitmap and read its pixels back. willReadFrequently keeps the canvas in memory rather than on the
+// graphics card: Chrome can hand back a blank (all transparent) read from a GPU canvas, which develops as flat black.
+function readPixels(bmp, sx, sy, sw, sh, w, h, cs) {
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  let ctx; try { ctx = c.getContext('2d', { colorSpace: cs, willReadFrequently: true }); } catch { ctx = c.getContext('2d', { willReadFrequently: true }); }
+  ctx.drawImage(bmp, sx, sy, sw, sh, 0, 0, w, h);
+  let d; try { d = ctx.getImageData(0, 0, w, h, { colorSpace: cs }); } catch { d = ctx.getImageData(0, 0, w, h); }
+  c.width = c.height = 0;
+  return d;
+}
+const flat = (d) => { const a = new Uint32Array(d.data.buffer, d.data.byteOffset, d.data.length >> 2), v = a[0]; for (let i = 1; i < a.length; i++) if (a[i] !== v) return false; return true; };
+// Crop a w x h rectangle to aspect a (width / height), centred.
+const cropTo = (f, a) => { if (f.w / f.h > a) { const w = Math.round(f.h * a); return { w, h: f.h, ox: f.ox + Math.floor((f.w - w) / 2), oy: f.oy }; } const h = Math.round(f.w / a); return { w: f.w, h, ox: f.ox, oy: f.oy + Math.floor((f.h - h) / 2) }; };
+// size: { edge } for the long edge of the camera frame, or { box: [w, h], fill } for an Instagram canvas
+async function frameOf(i, size, s) {
+  const own = i === curBmpFor || i === cur, bmp = own ? await bitmapOf(i) : await createImageBitmap(files[i]);
+  try {
+    const bw = bmp.width, bh = bmp.height;
+    let f = s.frame === 'camera' ? E.frameFor(bw, bh, BODIES[s.body].aspect) : { w: bw, h: bh, ox: 0, oy: 0 };   // Original keeps the photo's own shape
+    let k;
+    if (size.box) {
+      const [TW, TH] = size.box;
+      if (size.fill) { f = cropTo(f, TW / TH); k = Math.min(1, TW / f.w); }
+      else k = Math.min(1, Math.min(TW / f.w, TH / f.h) * 0.9);   // leave room for the backing around the whole frame
+    } else k = Math.min(1, size.edge / Math.max(f.w, f.h));
+    const W = Math.round(bw * k), H = Math.round(bh * k), w = Math.max(1, Math.round(f.w * k)), h = Math.max(1, Math.round(f.h * k));
+    const ox = Math.round(f.ox * k), oy = Math.round(f.oy * k);
+    const cs = meta[i].p3 ? 'display-p3' : 'srgb';   // read the file's own numbers, as filmcam.py does
+    let d = readPixels(bmp, f.ox, f.oy, f.w, f.h, w, h, cs);
+    if (flat(d)) { // second try: let the decoder do the scaling, then copy without any resampling
+      const small = await createImageBitmap(files[i], { resizeWidth: W, resizeHeight: H, resizeQuality: 'high' });
+      d = readPixels(small, ox, oy, w, h, w, h, cs); if (small.close) small.close();
+      if (flat(d) && d.data[3] === 0) throw new Error('the browser gave back a blank copy of the photo');   // a truly one-colour photo still develops
+    }
+    return { pixels: d.data, w, h, opts: { W, H, ox, oy, ev100: meta[i].ev100, p3: meta[i].p3, leak: s.leak === 'on', dateText: s.date === 'on' ? stamp(files[i].lastModified) : null } };
+  } finally { if (!own && bmp.close) bmp.close(); }
+}
+const stamp = (ms) => { const d = new Date(ms); return `'${String(d.getFullYear()).slice(2)}  ${d.getMonth() + 1}  ${d.getDate()}`; };
+const seedOf = (i, s) => E.crc32(files[i].name + s.body + s.stock);
+// strength: mix the developed frame back towards the original
+function mix(dev, orig, strength) {
+  if (strength >= 100 || !orig) return dev;
+  const t = strength / 100, out = new Uint8ClampedArray(dev.length);
+  for (let i = 0; i < dev.length; i += 4) { out[i] = orig[i] + (dev[i] - orig[i]) * t; out[i + 1] = orig[i + 1] + (dev[i + 1] - orig[i + 1]) * t; out[i + 2] = orig[i + 2] + (dev[i + 2] - orig[i + 2]) * t; out[i + 3] = 255; }
+  return out;
+}
+
+// ---- scanner dust and emulsion scratches, drawn after the border is composited so they cross the rebate too.
+// Light leak and the date-back imprint are exposed on the film itself, so they live in the engine (before the curve).
+function finish(c, n, s) {
+  if (s.dust !== 'on') return c;
+  const x = c.getContext('2d'), w = c.width, h = c.height, big = Math.max(w, h), rnd = mulberry(n * 977 + w);
+  x.save(); x.globalAlpha = 0.8; x.fillStyle = '#f3efe6';   // dust blocks light on the negative, so it scans white
+  for (let i = 0; i < 45; i++) { const r = big * (0.0003 + rnd() * rnd() * 0.0016); x.beginPath(); x.arc(rnd() * w, rnd() * h, r, 0, 6.283); x.fill(); }
+  x.strokeStyle = '#f3efe6'; x.lineCap = 'round';
+  for (let i = 0; i < 2; i++) { // fibres and hairs: thin white curls
+    const len = big * (0.02 + rnd() * 0.05), a = rnd() * 6.283, px = rnd() * w, py = rnd() * h;
+    x.lineWidth = Math.max(1, big * 0.0004); x.beginPath(); x.moveTo(px, py);
+    x.quadraticCurveTo(px + Math.cos(a + 1) * len * 0.6, py + Math.sin(a + 1) * len * 0.6, px + Math.cos(a) * len, py + Math.sin(a) * len); x.stroke();
+  }
+  // Scratches run the length of the film (cassette lips and rollers), so they are straight and parallel to the long edge.
+  // Base-side scratches scatter light and scan white; emulsion scratches strip dye or silver and scan dark.
+  const along = w >= h, mono = !!STOCKS[s.stock].mono, ns = 1 + (rnd() < 0.5 ? 1 : 0);
+  x.lineWidth = Math.max(1, big * 0.00035); x.lineCap = 'butt';
+  for (let i = 0; i < ns; i++) {
+    x.strokeStyle = rnd() < 0.7 ? 'rgba(245,242,235,.5)' : mono ? 'rgba(8,8,8,.5)' : 'rgba(70,34,6,.45)';
+    const t = rnd(), drift = (rnd() - 0.5) * 0.004 * big; x.beginPath();
+    if (along) { x.moveTo(0, t * h); x.lineTo(w, t * h + drift); } else { x.moveTo(t * w, 0); x.lineTo(t * w + drift, h); }
+    x.stroke();
+  }
+  x.restore(); return c;
+}
+// ---- film borders: filed-out black carrier, full strip with perforations and edge print, or a white print border
+function bordered(r, kind, n, s) {
+  const src = document.createElement('canvas'); src.width = r.w; src.height = r.h;
+  src.getContext('2d').putImageData(new ImageData(r.pixels, r.w, r.h), 0, 0);
+  if (kind === 'none') return finish(src, n, s);
+  const body = BODIES[s.body], stock = STOCKS[s.stock], port = r.h > r.w;
+  const L = port ? r.h : r.w, S = port ? r.w : r.h;                 // film runs along the long edge
+  const mm = L / body.frame_mm, sq = body.frame_mm > 40;   // 120 roll film: no perforations
+  let padL, padS;
+  if (kind === 'white') padL = padS = Math.round(S * 0.05);
+  else if (kind === 'black') padL = padS = Math.round(mm * 1.2);
+  else { padL = Math.round(mm * 2); padS = Math.round(sq ? mm * 2.5 : mm * 5.5); }
+  const c = document.createElement('canvas'); c.width = L + 2 * padL; c.height = S + 2 * padS;
+  const x = c.getContext('2d');
+  x.fillStyle = kind === 'white' ? '#f6f4ef' : '#070707'; x.fillRect(0, 0, c.width, c.height);
+  if (port) { x.save(); x.translate(padL, padS + S); x.rotate(-Math.PI / 2); x.drawImage(src, 0, 0); x.restore(); }
+  else x.drawImage(src, padL, padS);
+  free(src);
+  if (kind === 'black') { // a filed carrier is never a clean rectangle
+    x.fillStyle = '#070707'; const rnd = mulberry(n + 7);
+    for (let i = 0; i < 40; i++) {
+      x.fillRect(padL + rnd() * L, padS - 1, mm * (0.2 + rnd()), mm * 0.15 * rnd() + 1);
+      x.fillRect(padL + rnd() * L, padS + S - mm * 0.15 * rnd(), mm * (0.2 + rnd()), mm * 0.2);
+    }
+    // light through the filed-out carrier: orange C-41 mask, or clear B&W base
+    const mono = !!stock.mono, rgb = mono ? '232,232,228' : '255,120,34', a0 = mono ? 0.22 : 0.34, g = mm * 1.1;
+    for (const [gx0, gy0, gx1, gy1, rx, ry, rw, rh] of [[0, padS - g, 0, padS, padL, padS - g, L, g], [0, padS + S + g, 0, padS + S, padL, padS + S, L, g], [padL - g, 0, padL, 0, padL - g, padS, g, S], [padL + L + g, 0, padL + L, 0, padL + L, padS, g, S]]) {
+      const gr = x.createLinearGradient(gx0, gy0, gx1, gy1); gr.addColorStop(0, `rgba(${rgb},0)`); gr.addColorStop(1, `rgba(${rgb},${a0})`);
+      x.fillStyle = gr; x.fillRect(rx, ry, rw, rh);
+    }
+  }
+  if (kind === 'strip') {
+    const ink = /ILFORD/.test(stock.edge) ? 'rgba(225,225,220,.85)' : /FUJI/.test(stock.edge) ? 'rgba(228,214,120,.85)' : 'rgba(240,160,58,.88)';
+    if (!sq) { // 35mm: 4.75 mm perforation pitch; backlit on a scan, so they read light
+      x.fillStyle = 'rgba(236,232,224,.92)';
+      for (let k = -1; k < 9; k++) for (const y of [padS - mm * 4.1, padS + S + mm * 2.1]) rr(x, padL + (k + 0.5) * mm * 4.75 - mm, y, mm * 1.98, mm * 2.0, mm * 0.5);
+    }
+    x.fillStyle = ink; x.font = `700 ${Math.round(mm * 1.25)}px 'Archivo Narrow', sans-serif`; x.textBaseline = 'middle';
+    x.fillText(`${stock.edge}   ${n + 1}`, padL + mm * 2, sq ? padS - mm * 1.25 : padS - mm * 1.0);
+    x.fillText(`${n + 1}A  ▸`, padL + L * 0.62, sq ? padS + S + mm * 1.25 : padS + S + mm * 1.0);
+  }
+  if (!port) return finish(c, n, s);
+  const o = document.createElement('canvas'); o.width = c.height; o.height = c.width;   // turn it back upright
+  const ox = o.getContext('2d'); ox.translate(o.width, 0); ox.rotate(Math.PI / 2); ox.drawImage(c, 0, 0); free(c);
+  return finish(o, n, s);
+}
+function rr(x, a, b, w, h, r) { x.beginPath(); x.roundRect ? x.roundRect(a, b, w, h, r) : x.rect(a, b, w, h); x.fill(); }
+function mulberry(a) { return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+const free = (c) => { if (c) c.width = c.height = 0; };   // iOS Safari caps total canvas memory; give it back as soon as a canvas is encoded
+
+// ---- undo and redo: every change to the look, and each photo's own brightness
+const past = [], future = [];
+const snap = () => JSON.stringify({ st, trims });
+function remember() { past.push(snap()); if (past.length > 100) past.shift(); future.length = 0; syncTop(); }
+function restore(from, to) {
+  if (!from.length) return; to.push(snap()); const s = JSON.parse(from.pop());
+  const camera = s.st.body !== st.body; Object.assign(st, s.st); trims = s.trims; save(); syncTop(); drawPanel(); preview(); if (camera) thumbs(true);
+}
+$('#undo').onclick = () => restore(past, future);
+$('#redo').onclick = () => restore(future, past);
+const lookOf = (s) => Object.fromEntries(LOOK_KEYS.map((k) => [k, s[k]]));
+const sameLook = (a, b) => LOOK_KEYS.every((k) => String(a[k]) === String(b[k]));
+function syncTop() {
+  $('#undo').disabled = !past.length; $('#redo').disabled = !future.length;
+  const saved = looks.some((l) => sameLook(l, st));
+  $('#star').setAttribute('aria-pressed', saved); $('#star').setAttribute('aria-label', saved ? 'Remove this saved look' : 'Save this look');
+}
+$('#star').onclick = () => {
+  const i = looks.findIndex((l) => sameLook(l, st));
+  if (i >= 0) looks.splice(i, 1);
+  else { const n = looks.reduce((m, l) => Math.max(m, l.n || 0), 0) + 1; looks.unshift({ ...lookOf(st), n }); }
+  save(); syncTop(); if (tool === 'film') thumbs(true);
+};
+// one change from a tap: remember it, apply it, redevelop the preview
+function set(key, v) {
+  if (String(st[key]) === String(v)) return;
+  remember(); st[key] = NUM.has(key) ? +v : v;
+  if (key === 'body' && !okStock(st.body, st.stock)) st.stock = BODIES[st.body].stock;
+  save(); syncTop(); drawPanel(); preview(); if (key === 'body') thumbs(true);
+}
+
+// ---- tools: one row of six; only the open one shows its settings
+const ICON = {
+  camera: '<path d="M3.5 8h4l1.6-2.5h5.8L16.5 8h4v11h-17z"/><circle cx="12" cy="13.2" r="3.6"/>',
+  film: '<rect x="4" y="3.5" width="16" height="17"/><path d="M8 3.5v17M16 3.5v17M4 8h4M4 12h4M4 16h4M16 8h4M16 12h4M16 16h4"/>',
+  light: '<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2.5M12 19v2.5M2.5 12H5M19 12h2.5M5.3 5.3l1.8 1.8M16.9 16.9l1.8 1.8M5.3 18.7l1.8-1.8M16.9 7.1l1.8-1.8"/>',
+  lab: '<path d="M9 3.5h6M10 3.5v6L4.8 18.6A1.3 1.3 0 0 0 6 20.5h12a1.3 1.3 0 0 0 1.2-1.9L14 9.5v-6"/><path d="M7.5 14.5h9"/>',
+  extras: '<path d="M12 3.5l1.8 5.2 5.2 1.8-5.2 1.8L12 17.5l-1.8-5.2L5 10.5l5.2-1.8z"/><path d="M18.5 16v4M16.5 18h4"/>',
+  frame: '<rect x="3.5" y="3.5" width="17" height="17"/><rect x="7" y="7" width="10" height="10"/>'
+};
+const TOOLS = [['camera', 'Camera'], ['film', 'Film'], ['light', 'Light'], ['lab', 'Lab'], ['extras', 'Extras'], ['frame', 'Frame']];
+const OPTS = {
+  camEv: ['Camera exposure', [[-2, '−2'], [-1, '−1'], [0, 'Metered'], [1, '+1'], [2, '+2'], [3, '+3']], 'On the negative: over gives soft pastel colour, under gives muddy shadows and grain. Slide film keeps it as shot.'],
+  push: ['Push / pull', [[-1, 'Pull −1'], [0, 'Box speed'], [1, 'Push +1'], [2, 'Push +2']]],
+  expo: ['Lab exposure', [['dark', 'Darker'], ['auto', 'Auto'], ['bright', 'Brighter'], ['off', 'Off']]],
+  flash: ['Flash', [['auto', 'Camera default'], ['off', 'Off'], ['on', 'Flash on']]],
+  scanner: ['Lab scan', [['lab', 'As calibrated'], ['frontier', 'Frontier'], ['noritsu', 'Noritsu']]],
+  soft: ['Softness', [[0, 'Sharp'], [1, 'Light'], [2, 'Film'], [3, 'Dreamy']]],
+  expired: ['Expired film', [[0, 'Fresh'], [1, '10 years'], [2, '20 years'], [3, '30 years']]],
+  date: ['Date stamp', [['off', 'Off'], ['on', 'On']]],
+  leak: ['Light leak', [['off', 'Off'], ['on', 'On']]],
+  dust: ['Dust and scratches', [['off', 'Off'], ['on', 'On']]],
+  frame: ['Shape', [['camera', 'Camera format'], ['original', 'Original']]],
+  border: ['Border', [['none', 'None'], ['black', 'Black'], ['strip', 'Full strip'], ['white', 'White']]]
+};
+const PANELS = { light: ['camEv', 'push', 'expo', 'flash'], lab: ['scanner', 'soft', 'expired'], extras: ['date', 'leak', 'dust'], frame: ['frame', 'border'] };
+$('#tools').innerHTML = TOOLS.map(([k, l]) => `<button class="tool" type="button" role="tab" data-t="${k}" aria-selected="${k === tool}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round">${ICON[k]}</svg>${l}</button>`).join('');
+$('#tools').onclick = (e) => { const b = e.target.closest('.tool'); if (!b) return; tool = b.dataset.t;
+  $('#tools').querySelectorAll('.tool').forEach((x) => x.setAttribute('aria-selected', x === b)); drawPanel(); if (tool === 'film') thumbs(); };
+const optRow = (key) => { const [label, items, note] = OPTS[key];
+  return `<div class="row"><h2>${label}</h2><div class="opts" data-key="${key}">${items.map(([v, l]) => `<button class="opt" type="button" data-v="${v}" aria-pressed="${String(st[key]) === String(v)}">${l}</button>`).join('')}</div></div>${note ? `<p class="note">${note}</p>` : ''}`; };
+const slider = (id, label, min, max, step, val, fmt) => `<div class="slide"><label for="${id}">${label}</label><input id="${id}" type="range" min="${min}" max="${max}" step="${step}" value="${val}"><output for="${id}">${fmt(val)}</output></div>`;
+const fmtEv = (v) => (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(+v).toFixed(1);
+function drawPanel() {
+  const p = $('#panel'); let h = '';
+  if (tool === 'camera') h = `<div class="row"><h2>Camera</h2><div class="opts" data-key="body">${Object.entries(BODIES).map(([k, b]) => `<button class="opt cam" type="button" data-v="${k}" aria-pressed="${k === st.body}">${b.name}<small>${b.kind}</small></button>`).join('')}</div></div><p class="note">Film shows only what this camera can load.</p>`;
+  else if (tool === 'film') h = `<div class="strip" id="strip"></div>${slider('strength', 'Strength', 0, 100, 1, st.strength, (v) => v)}`;
+  else h = PANELS[tool].map(optRow).join('') + (tool === 'light' ? slider('trim', files.length > 1 ? 'This photo' : 'Brightness', -1, 1, 0.1, trims[cur] || 0, fmtEv) : '');
+  p.innerHTML = h; p.scrollTop = 0;
+  if (tool === 'film') { drawStrip(); const r = $('#strength'); r.onpointerdown = r.onkeydown = () => { if (!r.dataset.held) { remember(); r.dataset.held = 1; } };
+    r.oninput = () => { st.strength = +r.value; r.nextElementSibling.textContent = r.value; showMix(); }; r.onchange = () => { delete r.dataset.held; save(); syncTop(); }; }
+  if (tool === 'light') { const r = $('#trim'); r.onpointerdown = r.onkeydown = () => { if (!r.dataset.held) { remember(); r.dataset.held = 1; } };
+    r.oninput = () => { r.nextElementSibling.textContent = fmtEv(r.value); }; r.onchange = () => { delete r.dataset.held; trims[cur] = +r.value; preview(); }; }
+  const on = p.querySelector('[aria-pressed=true]'); if (on && on.closest('.opts')) on.closest('.opts').scrollLeft = Math.max(0, on.offsetLeft - 40);
+}
+$('#panel').addEventListener('click', (e) => {
+  const o = e.target.closest('.opt'); if (o) return set(o.parentElement.dataset.key, o.dataset.v);
+  const f = e.target.closest('.frame'); if (!f) return;
+  if (f.dataset.look) { const l = looks[+f.dataset.look]; if (!l || sameLook(l, st)) return; remember(); const camera = l.body !== st.body; Object.assign(st, lookOf(l)); save(); syncTop(); drawPanel(); preview(); if (camera) thumbs(true); }
+  else set('stock', f.dataset.k);
+});
+
+// ---- the film strip: your photo in every film this camera takes, saved looks first.
+// Drawn only when the photo, the camera or a saved look changes, or when you open Film after changing the light or lab.
+const stripItems = () => [...looks.map((l, i) => ({ look: i, s: l, label: 'Look ' + l.n })), ...Object.keys(STOCKS).filter((k) => okStock(st.body, k)).map((k) => ({ k, s: { ...st, stock: k }, label: STOCKS[k].short }))];
+const thumbCache = new Map();   // key: photo + settings that change a thumbnail; value: image URL
+const thumbKey = (s) => [files[cur].name, cur, s.body, s.stock, s.scanner, s.push, s.camEv, s.expired, s.expo, s.flash, s.soft, s.strength, trims[cur] || 0].join('|');
+function drawStrip() {
+  const el = $('#strip'); if (!el) return; const ar = BODIES[st.body].aspect, odd = Math.abs(ar - 1.5) > 0.01;   // square and 6x7 frames get their own shape
+  el.innerHTML = stripItems().map((it) => { const url = thumbCache.get(thumbKey(it.s)), on = it.look != null ? sameLook(it.s, st) : it.k === st.stock && !looks.some((l) => sameLook(l, st));
+    return `<button type="button" class="frame${it.look != null ? ' look' : ''}" ${it.look != null ? `data-look="${it.look}"` : `data-k="${it.k}"`} aria-pressed="${on}" aria-label="${it.label}"><span class="pic"${odd ? ` style="--ar:${ar.toFixed(3)}"` : ''}>${url ? `<img src="${url}" alt="">` : '<span class="wait"></span>'}</span><b>${it.label}</b></button>`; }).join('');
+  const on = el.querySelector('[aria-pressed=true]'); if (on) el.scrollLeft = Math.max(0, on.offsetLeft - 60);
+}
+let thumbGen = 0;
+async function thumbs(force) {
+  if (!files.length || tool !== 'film') return;
+  const g = ++thumbGen; if (force) thLane.cancel();
+  const todo = stripItems().filter((it) => !thumbCache.has(thumbKey(it.s)));
+  if (!todo.length) return drawStrip();
+  drawStrip();
+  await new Promise((ok) => setTimeout(ok, 30));   // let the preview's quick pass start first
+  for (const it of todo) {
+    if (g !== thumbGen) return;
+    try {
+      const fr = await frameOf(cur, { edge: 200 }, it.s), orig = it.s.strength < 100 ? fr.pixels.slice() : null;
+      const r = await thLane.run(fr, it.s, E.crc32(files[cur].name), trims[cur]);
+      if (g !== thumbGen) return;
+      const c = bordered({ ...r, pixels: mix(r.pixels, orig, it.s.strength) }, 'none', 0, it.s), url = URL.createObjectURL(await jpeg(c, 0.8, cur, false)); free(c);
+      thumbCache.set(thumbKey(it.s), url);
+      const el = $('#strip') && $(`#strip [${it.look != null ? `data-look="${it.look}"` : `data-k="${it.k}"`}] .pic`);
+      if (el) el.innerHTML = `<img src="${url}" alt="">`;
+    } catch (err) { if (cancelled(err)) return; }
+  }
+}
+
+// ---- the preview: a quick small develop first, then the sharp one. A new tap stops the old work.
+let prevGen = 0, last = null, urls = [];
+async function preview() {
+  if (!files.length) return;
+  const g = ++prevGen, stage = $('#stage'), s = { ...st }, i = cur; pvLane.cancel(); stage.classList.add('busy');
+  try {
+    for (const edge of [480, 1200]) {
+      const fr = await frameOf(i, { edge }, s); if (g !== prevGen) return;
+      const orig = fr.pixels.slice(), r = await pvLane.run(fr, s, seedOf(i, s), trims[i]);
+      if (g !== prevGen) return;
+      last = { r, orig, s, i }; await showMix(true);
+      if (g !== prevGen) return;
+    }
+    $('#cap').textContent = caption(s);
+  } catch (err) {
+    if (g === prevGen && !cancelled(err)) $('#cap').textContent = 'The preview could not be developed: ' + (err && err.message || err) + '. Tap a film to try again.';
+  } finally { if (g === prevGen) stage.classList.remove('busy'); }
+}
+const caption = (s) => `${BODIES[s.body].name} · ${STOCKS[s.stock].name}${s.push ? ` · ${s.push > 0 ? 'push +' : 'pull −'}${Math.abs(s.push)}` : ''}${s.camEv ? ` · shot ${s.camEv > 0 ? '+' : '−'}${Math.abs(s.camEv)}` : ''}${s.expired ? ` · expired ${s.expired * 10} yrs` : ''}${st.strength < 100 ? ` · ${st.strength}%` : ''}`;
+// draw the last develop with the current strength, and the original at the same crop and border for comparing
+let mixing = null;
+async function showMix(withBefore) {
+  if (!last) return; if (mixing) { mixing.again = true; return; }
+  mixing = {};
+  try {
+    do {
+      mixing.again = false;
+      const { r, orig, s, i } = last, c = bordered({ ...r, pixels: mix(r.pixels, orig, st.strength) }, s.border, 0, s);
+      const a = URL.createObjectURL(await jpeg(c, 0.9, i, false)); free(c);
+      await load($('#after'), a);
+      if (withBefore) { const b = bordered({ w: r.w, h: r.h, pixels: orig.slice() }, s.border, 0, { ...s, dust: 'off' }); const bu = URL.createObjectURL(await jpeg(b, 0.85, i, false)); free(b); await load($('#before'), bu); withBefore = false; }
+      if (!$('#stage').classList.contains('busy')) $('#cap').textContent = caption(s);
+    } while (mixing.again);
+  } finally { mixing = null; }
+}
+function load(img, url) { return new Promise((ok) => { const old = img.dataset.url; img.onload = img.onerror = () => { if (old) URL.revokeObjectURL(old); ok(); }; img.dataset.url = url; img.src = url; }); }
+
+// ---- compare: hold the photo for the original, or switch on the split line and drag it
+const stage = $('#stage'); let holdT = 0;
+function splitAt(e) { const im = $('#after').getBoundingClientRect(), x = Math.max(0, Math.min(1, (e.clientX - im.left) / im.width));
+  stage.style.setProperty('--x', (x * 100).toFixed(2) + '%'); stage.style.setProperty('--lx', (im.left - stage.getBoundingClientRect().left + x * im.width) + 'px'); }
+stage.addEventListener('pointerdown', (e) => { if (stage.classList.contains('split')) { stage.setPointerCapture(e.pointerId); splitAt(e); } else holdT = setTimeout(() => stage.classList.add('hold'), 90); });
+stage.addEventListener('pointermove', (e) => { if (stage.classList.contains('split') && e.buttons) splitAt(e); });
+['pointerup', 'pointercancel', 'pointerleave'].forEach((t) => stage.addEventListener(t, () => { clearTimeout(holdT); stage.classList.remove('hold'); }));
+stage.addEventListener('contextmenu', (e) => e.preventDefault());
+$('#split').onclick = () => { const on = !stage.classList.toggle('split') ? false : true; $('#split').setAttribute('aria-pressed', on);
+  if (on) { const im = $('#after').getBoundingClientRect(); splitAt({ clientX: im.left + im.width / 2 }); } };
+window.addEventListener('keydown', (e) => {
+  if (document.body.dataset.step !== 'edit' || e.target.closest('input')) return;
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); e.shiftKey ? restore(future, past) : restore(past, future); }
+  else if (e.code === 'Space' && !e.target.closest('button')) { e.preventDefault(); stage.classList.add('hold'); }
+});
+window.addEventListener('keyup', (e) => { if (e.code === 'Space') stage.classList.remove('hold'); });
+$('#tagR').textContent = 'Film';
+
+// ---- photos: the whole shoot along the top; the look applies to all, brightness can be nudged per photo
+async function loadFiles(list) {
+  const pickd = [...list].filter((f) => f.type.startsWith('image/'));
+  if (!pickd.length) return;
+  files = pickd; cur = 0; curBmpFor = -1; if (curBmp) curBmp.then((b) => b.close && b.close(), () => {}); curBmp = null;
+  trims = files.map(() => 0); past.length = future.length = 0; thumbCache.forEach((u) => URL.revokeObjectURL(u)); thumbCache.clear();
+  meta = await Promise.all(files.map(async (f) => readMeta(await f.arrayBuffer())));
+  document.body.dataset.step = 'edit'; window.scrollTo(0, 0);
+  $('#shots').hidden = files.length < 2;
+  $('#shots').innerHTML = files.length < 2 ? '' : files.map((f, i) => `<button class="shot" type="button" data-i="${i}" aria-current="${i === 0}" aria-label="Photo ${i + 1} of ${files.length}"><small>${i + 1}</small></button>`).join('');
+  syncTop(); drawPanel(); preview(); thumbs(true);
+  if (files.length > 1) for (let i = 0; i < files.length; i++) {   // small originals for the batch strip, one at a time
+    try { const b = await createImageBitmap(files[i], { resizeWidth: 120, resizeQuality: 'medium' }), c = document.createElement('canvas'); c.width = b.width; c.height = b.height; c.getContext('2d').drawImage(b, 0, 0); b.close && b.close();
+      const u = URL.createObjectURL(await new Promise((ok) => c.toBlob(ok, 'image/jpeg', 0.7))); free(c); const el = $(`#shots [data-i="${i}"]`); if (el) el.style.backgroundImage = `url(${u})`; } catch {}
+  }
+}
+$('#shots').onclick = (e) => { const b = e.target.closest('.shot'); if (!b || +b.dataset.i === cur) return; cur = +b.dataset.i;
+  $('#shots').querySelectorAll('.shot').forEach((x) => x.setAttribute('aria-current', x === b)); if (tool === 'light') drawPanel(); preview(); thumbs(true); };
+const pick = $('#pick');
+pick.addEventListener('change', () => loadFiles(pick.files));
+const drop = $('.drop');
+['dragenter', 'dragover'].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add('drag'); }));
+['dragleave', 'drop'].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.remove('drag'); }));
+drop.addEventListener('drop', (e) => e.dataTransfer?.files && loadFiles(e.dataTransfer.files));
+$('#photos').onclick = () => { pvLane.cancel(); thLane.cancel(); closeExport(); pick.value = ''; document.body.dataset.step = 'start'; };
+
+// ---- export: one button, sized for where the photos are going. Developing starts as soon as the sheet opens,
+// so Save is ready by the time you've picked; Instagram sizes develop only the pixels Instagram keeps.
+const SIZES = { post: ['Instagram post', [1080, 1350], '1080 × 1350'], story: ['Instagram story', [1080, 1920], '1080 × 1920'], full: ['Full size', null, 'up to 4032'] };
+const ex = { size: 'post', fit: 'whole', mat: 'white' };
+try { Object.assign(ex, JSON.parse(localStorage.getItem('filmlab-export') || '{}')); } catch {}
+let outputs = [], exGen = 0, pool = [];
+const saveWord = () => isTouch ? 'Save' : 'Download';
+function drawSheet() {
+  $('#exTitle').textContent = files.length === 1 ? 'Export 1 photo' : `Export ${files.length} photos`;
+  $('#sizes').innerHTML = Object.entries(SIZES).map(([k, [l, , d]]) => `<button class="size" type="button" data-k="${k}" aria-pressed="${k === ex.size}">${l}<span>${d}</span></button>`).join('');
+  const row = (id, key, items) => { $(id).innerHTML = items.map(([v, l]) => `<button class="opt" type="button" data-v="${v}" aria-pressed="${ex[key] === v}">${l}</button>`).join(''); $(id).dataset.key = key; };
+  row('#fit', 'fit', [['whole', 'Whole photo'], ['fill', 'Fill the frame']]); row('#mat', 'mat', [['white', 'White'], ['black', 'Black']]);
+  const box = ex.size !== 'full'; $('#fitRow').hidden = !box; $('#matRow').hidden = !box || ex.fit === 'fill';
+}
+function openExport() { if (!files.length) return; drawSheet(); $('#sheet').classList.add('open'); prepare(); setTimeout(() => $('#saveAll').focus(), 50); }
+function closeExport() { $('#sheet').classList.remove('open'); exGen++; pool.forEach((l) => l.cancel()); }
+$('#export').onclick = openExport;
+$('#exClose').onclick = closeExport;
+$('#sheet').addEventListener('click', (e) => { if (e.target === $('#sheet')) closeExport(); });
+window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && $('#sheet').classList.contains('open')) closeExport(); });
+$('#sizes').onclick = (e) => { const b = e.target.closest('.size'); if (!b || b.dataset.k === ex.size) return; ex.size = b.dataset.k; keepEx(); };
+['#fit', '#mat'].forEach((id) => { $(id).onclick = (e) => { const b = e.target.closest('.opt'); if (!b || ex[$(id).dataset.key] === b.dataset.v) return; ex[$(id).dataset.key] = b.dataset.v; keepEx(); }; });
+function keepEx() { try { localStorage.setItem('filmlab-export', JSON.stringify(ex)); } catch {} drawSheet(); prepare(); }
+async function prepare() {
+  const g = ++exGen, s = { ...st }, n = files.length, full = ex.size === 'full', spec = SIZES[ex.size][1], tw = [...trims];
+  pool.forEach((l) => l.cancel());
+  const want = full ? 1 : Math.max(1, Math.min(n, 3, (navigator.hardwareConcurrency || 2) - 1));   // full size one at a time: a phone has memory for one
+  while (pool.length < want) pool.push(new Lane());
+  outputs = new Array(n); let done = 0;
+  const btn = $('#saveAll'), stat = $('#exStatus'); btn.setAttribute('aria-disabled', 'true'); btn.textContent = n === 1 ? 'Developing…' : `Developing 0 of ${n}…`; stat.textContent = '';
+  const t0 = performance.now(), notes = [];
+  let next = 0;
+  const work = async (lane) => {
+    while (next < n) {
+      const i = next++;
+      outputs[i] = await developOne(i, lane, s, full, spec, tw[i], notes);
+      if (g !== exGen) return;
+      done++; btn.textContent = done < n ? `Developing ${done} of ${n}…` : '';
+    }
+  };
+  try {
+    await Promise.all(pool.slice(0, want).map(work));
+    if (g !== exGen) return;
+    btn.setAttribute('aria-disabled', 'false');
+    btn.textContent = n === 1 ? `${saveWord()} to ${isTouch ? 'Photos' : 'this computer'}` : `${saveWord()} ${n} photos to ${isTouch ? 'Photos' : 'this computer'}`;
+    stat.textContent = `Ready in ${((performance.now() - t0) / 1000).toFixed(1)} s${notes.length ? ' · ' + notes[0] : ''}${isTouch ? '. Keeps the original date.' : '.'}`;
+  } catch (err) {
+    if (g !== exGen || cancelled(err)) return;
+    btn.textContent = 'Try again'; btn.setAttribute('aria-disabled', 'false'); btn.dataset.retry = 1;
+    stat.textContent = 'A photo could not be developed: ' + (err && err.message || err);
+  }
+}
+async function developOne(i, lane, s, full, box, trim, notes) {
+  let r, orig, edge = MAX_EDGE;
+  for (;;) {   // full size first; if the phone runs out of memory, develop that photo smaller and say so
+    try {
+      const fr = await frameOf(i, full ? { edge } : { box, fill: ex.fit === 'fill' }, s);
+      orig = s.strength < 100 ? fr.pixels.slice() : null; r = await lane.run(fr, s, seedOf(i, s), trim); break;
+    } catch (err) {
+      if (cancelled(err) || !full || edge <= 2048) throw err;
+      edge = edge > 3024 ? 3024 : 2048; notes[0] = 'some photos are smaller: full size ran out of memory';
+    }
+  }
+  let c = bordered({ ...r, pixels: mix(r.pixels, orig, s.strength) }, s.border, i, s);
+  if (box) { // place the frame on an Instagram canvas
+    const [TW, TH] = box, o = document.createElement('canvas'); o.width = TW; o.height = TH; const x = o.getContext('2d');
+    x.fillStyle = ex.mat === 'black' ? '#0b0b0b' : '#f6f4ef'; x.fillRect(0, 0, TW, TH);
+    const k = ex.fit === 'fill' ? Math.max(TW / c.width, TH / c.height) : Math.min(1, TW * 0.9 / c.width, TH * 0.9 / c.height);
+    const w = Math.round(c.width * k), h = Math.round(c.height * k); x.imageSmoothingQuality = 'high';
+    x.drawImage(c, Math.round((TW - w) / 2), Math.round((TH - h) / 2), w, h); free(c); c = o;
+  }
+  const out = await jpeg(c, 0.93, i, true); free(c);
+  const tag = `${s.body}_${s.stock}${box ? '_' + (box[1] > 1500 ? 'story' : 'post') : ''}`;
+  return new File([out], files[i].name.replace(/\.[^.]+$/, '') + '_' + tag + '.jpg', { type: 'image/jpeg', lastModified: files[i].lastModified });
+}
+// save: share sheet ("Save Image") on iPhone; Claude's own saver inside Claude; else download
+let dl = null; try { window.claude && claude.use('downloads').then((d) => { dl = d; }, () => {}); } catch {}
+async function saveFiles(list) {
+  if (navigator.canShare && navigator.canShare({ files: list })) {
+    try { await navigator.share({ files: list }); return true; } catch (err) { if (err.name === 'AbortError') return false; }
+  }
+  if (dl) { for (const f of list) { try { await dl.save({ filename: f.name, data: f }); } catch (err) { if (err && err.code === 'declined') return false; } } return true; }
+  for (const f of list) { const a = document.createElement('a'); a.href = URL.createObjectURL(f); a.download = f.name; document.body.append(a); a.click(); a.remove(); }
+  return true;
+}
+$('#saveAll').onclick = async () => {
+  const b = $('#saveAll'); if (b.dataset.retry) { delete b.dataset.retry; return prepare(); }
+  if (b.getAttribute('aria-disabled') === 'true' || !outputs.every(Boolean)) return;
+  if (await saveFiles(outputs)) $('#exStatus').textContent = isTouch ? 'Saved. Choose another size, or close.' : 'Downloaded.';
+};
+// the current look as a .cube LUT (colour and tone; grain, halation and softness need the full develop)
+$('#lut').onclick = () => {
+  const s = STOCKS[st.stock], sc = E.SCANNERS[st.scanner].name, pushTxt = st.push ? (st.push > 0 ? ' push ' + st.push : ' pull ' + -st.push) : '';
+  const ceTxt = st.camEv ? ` shot ${st.camEv > 0 ? '+' : ''}${st.camEv}` : '', exTxt = st.expired ? ` expired ${st.expired * 10} yrs` : '';
+  const title = `Film Lab ${s.short} ${sc}${pushTxt}${ceTxt}${exTxt}`, txt = E.lut(st.stock, { push: st.push, scanner: st.scanner, trim: TRIM[st.expo] || 0, camEv: st.camEv, expired: st.expired, title }, 33);
+  saveFiles([new File([txt], title.replace(/[^A-Za-z0-9]+/g, '_').replace(/_+$/, '') + '.cube', { type: 'text/plain' })]);
+};
+}

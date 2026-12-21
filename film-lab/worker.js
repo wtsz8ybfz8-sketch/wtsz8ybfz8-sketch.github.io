@@ -1,4 +1,4 @@
-importScripts('film-engine.js?v=20261221h');
+importScripts('film-engine.js?v=20261221i');
 self.onmessage = (e) => {
   const { id, pixels, w, h, body, stock, opts } = e.data;
   try {
