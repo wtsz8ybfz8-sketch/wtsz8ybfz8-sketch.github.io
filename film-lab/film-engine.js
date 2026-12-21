@@ -362,7 +362,7 @@ function develop(rgba, w, h, bodyKey, stockKey, opts) {
     const want = median(tgt) + 0.04 * Math.max(0, cam.exposure_ev);   // stocks shot over (Portra, Pro 400H) keep a slightly airier print
     const meter = (f) => { const v = new Float64Array(idx.length); for (let k = 0; k < idx.length; k++) { const i = idx[k]; px[0] = R[i] * f; px[1] = G[i] * f; px[2] = B[i] * f; film.a(px); film.b(px); tone(px); v[k] = px[0] * LR + px[1] * LG + px[2] * LB; } return median(v); };
     const strength = cam.fixed_exposure || cam.flash === 'always' ? 0.5 : 1;   // disposables and direct flash keep part of their exposure character
-    let lo2 = -2.5, hi2 = 2;
+    let lo2 = -2.5, hi2 = 3.5;
     for (let it = 0; it < 18; it++) { const m = (lo2 + hi2) / 2; if (meter(Math.pow(2, m)) < want) lo2 = m; else hi2 = m; }
     const evA = strength * (lo2 + hi2) / 2 + (Number.isFinite(o.trim) ? o.trim : 0), fA = Math.pow(2, evA);
     log.lab_ev = +evA.toFixed(2);
@@ -402,9 +402,9 @@ function develop(rgba, w, h, bodyKey, stockKey, opts) {
 // gamut floor (output linear sRGB). b(): to display sRGB, dye highlight desaturation. Grain sits between them in develop().
 function makeFilm(cam, push) {
   const pushK = 1 + 0.14 * push, lo = cam.lo.slice(), mid = cam.mid.slice();
-  // push development: more contrast, slight colour crossover (cooler shadows, warmer mids)
-  if (push > 0) { lo[0] = Math.max(lo[0] * 0.5, lo[0] - 0.004 * push); lo[2] += 0.004 * push; mid[0] += 0.015 * push; mid[2] -= 0.02 * push; }
-  const hi = cam.hi, klo = cam.k_lo * pushK, khi = cam.k_hi * pushK, mono = cam.mono, sat = cam.sat, hues = cam.hues, hd = cam.hlDesat;
+  // push development: more contrast, slight colour crossover (cooler shadows, warmer yellower mids, more saturation)
+  if (push > 0) { lo[0] = Math.max(lo[0] * 0.5, lo[0] - 0.004 * push); lo[2] += 0.004 * push; mid[0] -= 0.015 * push; mid[2] += 0.02 * push; }
+  const hi = cam.hi, klo = cam.k_lo * pushK, khi = cam.k_hi * pushK, mono = cam.mono, sat = cam.sat * (1 + 0.07 * push), hues = cam.hues, hd = cam.hlDesat;
   const XT = 0.03;   // spectral crosstalk: each layer also sees ~3% of the other two, so narrow-band emitters roll off instead of clipping pure
   const curve = (v, c) => { const sc = Math.log2((v < 1e-5 ? 1e-5 : v) / 0.18) - mid[c]; const k = sc < 0 ? klo : khi; return lo[c] + (hi[c] - lo[c]) / (1 + Math.exp(-k * sc * 1.6)); };
   const cl = (v) => v < 0 ? 0 : v > 1 ? 1 : v;
@@ -472,7 +472,7 @@ function lut(stockKey, opts, size) {
     p[0] = r * m * cam.wb[0]; p[1] = g * m * cam.wb[1]; p[2] = b * m * cam.wb[2]; };
   const run = (r, g, b, f) => { pre(r, g, b); p[0] *= f; p[1] *= f; p[2] *= f; film.a(p); film.b(p); tone(p); };
   const grey = s2l(118 / 255), want = 118 / 255 + 0.04 * Math.max(0, stock.exposure_ev);
-  let lo2 = -2.5, hi2 = 2;
+  let lo2 = -2.5, hi2 = 3.5;
   for (let it = 0; it < 24; it++) { const m = (lo2 + hi2) / 2; run(grey, grey, grey, Math.pow(2, m)); if (p[0] * LR + p[1] * LG + p[2] * LB < want) lo2 = m; else hi2 = m; }
   const f = Math.pow(2, (lo2 + hi2) / 2 + (Number.isFinite(o.trim) ? o.trim : 0));
   const cl = (v) => (v < 0 ? 0 : v > 1 ? 1 : v).toFixed(6);
