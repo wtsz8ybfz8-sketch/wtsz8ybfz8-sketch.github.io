@@ -70,10 +70,10 @@ const STOCKS = {
   halation: [0.11, 0.004, [1, 0.40, 0.10]], adjacency: 0.12, grain: { um: 14, amp: 0.030, chroma: 0.38, coarse: 0.38 }, mono: null },
  trix400: { hlDesat: 0, name: 'Kodak Tri-X 400', short: 'Tri-X 400', edge: 'KODAK TRI-X 400', iso: 400, exposure_ev: 0, wb: [1, 1, 1],
   lo: [0.040, 0.040, 0.040], hi: [0.950, 0.950, 0.950], mid: [0, 0, 0], k_lo: 0.88, k_hi: 0.60, sat: 0, hues: [],
-  halation: [0.05, 0.004, [1, 1, 1]], adjacency: 0.28, grain: { um: 22, amp: 0.058, chroma: 0, coarse: 0.55 }, mono: [0.38, 0.50, 0.12] },
+  halation: [0.05, 0.004, [1, 1, 1]], adjacency: 0.28, grain: { um: 22, amp: 0.034, chroma: 0, coarse: 0.55 }, mono: [0.38, 0.50, 0.12] },
  hp5: { hlDesat: 0, name: 'Ilford HP5 Plus', short: 'HP5 Plus', edge: 'ILFORD HP5 PLUS', iso: 400, exposure_ev: 0, wb: [1, 1, 1],
   lo: [0.045, 0.045, 0.045], hi: [0.955, 0.955, 0.955], mid: [0, 0, 0], k_lo: 0.78, k_hi: 0.55, sat: 0, hues: [],
-  halation: [0.05, 0.004, [1, 1, 1]], adjacency: 0.25, grain: { um: 20, amp: 0.050, chroma: 0, coarse: 0.50 }, mono: [0.30, 0.56, 0.14] },
+  halation: [0.05, 0.004, [1, 1, 1]], adjacency: 0.25, grain: { um: 20, amp: 0.030, chroma: 0, coarse: 0.50 }, mono: [0.30, 0.56, 0.14] },
 };
 // lab scan rendition, applied after the film (display-referred). From published lab comparisons,
 // not measured from scanner files: Frontier = punchier, warmer, deeper blacks, golden skin;
@@ -275,9 +275,9 @@ function develop(rgba, w, h, bodyKey, stockKey, opts) {
     for (let i = 0; i < N; i++) { let t = (rad[i] - 0.45) / 0.55; t = t < 0 ? 0 : t > 1 ? 1 : t; mk[i] = t * t * cam.corner_soft; }
     for (const C of [R, G, B]) { const s = blur(C, w, h, ss); for (let i = 0; i < N; i++) C[i] = C[i] * (1 - mk[i]) + s[i] * mk[i]; }
   }
-  // 4b. softness: a scanned 35mm frame resolves far less than a phone file, and many frames carry
-  // a little diffusion (filters, dirty/old lenses, scan glow). sigma in fractions of the long edge.
-  const SOFT = [[0, 0], [0.0006, 0], [0.0013, 0.10], [0.0021, 0.26]], [ss, sg] = SOFT[o.soft == null ? 2 : o.soft];
+  // 4b. softness: sigma in fractions of the long edge, on top of the lens blur above. 'Film' (2) is set so an edge
+  // rises 10-90% over ~0.07% of the long edge, as measured on a real 35mm Portra 400 lab scan; 'Dreamy' adds diffusion.
+  const SOFT = [[0, 0], [0.0001, 0.03], [0.00025, 0.06], [0.0009, 0.20]], [ss, sg] = SOFT[o.soft == null ? 2 : o.soft];
   if (ss) { R = blur(R, w, h, big * ss); G = blur(G, w, h, big * ss); B = blur(B, w, h, big * ss); }
   if (sg) for (const C of [R, G, B]) { const b = blur(C, w, h, big * 0.010); for (let i = 0; i < N; i++) C[i] = C[i] * (1 - sg) + b[i] * sg; }
   // 4c. exposures that happen inside the camera, on the film itself (no lens, so after the lens steps):
@@ -330,6 +330,7 @@ function develop(rgba, w, h, bodyKey, stockKey, opts) {
     const e2 = (D * D - 1) / 12, sLow = Math.max(0.35, Math.sqrt(sRef * sRef + e2) / D), amp = sRef / Math.sqrt(sRef * sRef + e2);
     const n = new Float32Array(N); for (let i = 0; i < N; i++) n[i] = rnd(); const f = normStd(gauss(n, w, h, sLow));
     if (amp !== 1) for (let i = 0; i < N; i++) f[i] *= amp; return f; };
+  const GD = 0.31;   // display-space grain scale: keeps mid-tone grain where it was (it matched a real Portra 400 scan)
   const CH_AMP = [0.85, 1.0, 1.30], CH_SIG = [1.0, 1.0, 1.25], gnoise = [];
   { const base = field(sigRef); let c2 = field(sigRef * 2.5);
     // the fine + coarse mix is normalised by its own std at 4032 px; at smaller sizes by the same ratio, so its amplitude drop survives
@@ -358,13 +359,14 @@ function develop(rgba, w, h, bodyKey, stockKey, opts) {
   for (let i = 0; i < N; i++) {
     px[0] = R[i]; px[1] = G[i]; px[2] = B[i]; film.a(px);
     let r = px[0], g = px[1], b = px[2];
-    { // grain: multiplicative in linear scan light (= additive in optical density), peaking in the upper mids,
-      // fading toward Dmin blacks and Dmax highlights but never to zero
-      const Yd = l2s(r * LR + g * LG + b * LB), bell = Math.exp(-0.5 * ((Yd - 0.70) / 0.22) ** 2) * (1 - sstep(0.93, 1, Yd)) * sstep(0, 0.12, Yd);
-      const a = gr.amp * GK * (0.12 + 0.88 * bell);
-      r *= Math.exp(a * gnoise[0][i]); g *= Math.exp(a * gnoise[1][i]); b *= Math.exp(a * gnoise[2][i]);
-    }
     px[0] = r; px[1] = g; px[2] = b; film.b(px); tone(px);
+    { // grain on the scanned print, in display values. Real scans keep grain in the shadows (measured on a CineStill 800T
+      // night sky: about 0.4x the mid-tone grain) and in light greys, thinning only in the last highlights and blacks.
+      const Yd = px[0] * LR + px[1] * LG + px[2] * LB;
+      const p = (0.30 + 0.70 * Math.exp(-0.5 * ((Yd - 0.62) / 0.30) ** 2)) * (0.55 + 0.45 * sstep(0, 0.06, Yd)) * (1 - 0.6 * sstep(0.9, 1, Yd));
+      const a = gr.amp * GK * GD * p;
+      px[0] += a * gnoise[0][i]; px[1] += a * gnoise[1][i]; px[2] += a * gnoise[2][i];
+    }
     R[i] = px[0]; G[i] = px[1]; B[i] = px[2];
   }
   if (scan.sharpen) { // lab scanners sharpen: unsharp mask on luminance, radius ~0.06% of the long edge
