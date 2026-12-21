@@ -23,7 +23,7 @@ const CANCELLED = 'cancelled';
 class Lane {
   constructor() { this.jid = 0; this.start(); }
   start() {
-    this.w = new Worker('worker.js?v=20261221i'); this.jobs = new Map();
+    this.w = new Worker('worker.js?v=20261221j'); this.jobs = new Map();
     this.w.onmessage = (e) => { const j = this.jobs.get(e.data.id); if (!j) return; this.jobs.delete(e.data.id); e.data.error ? j.no(new Error(e.data.error)) : j.ok(e.data); };
     // the developer crashed (most often a full-size photo running out of memory): fail what it held, start a fresh one
     this.w.onerror = (e) => { e.preventDefault && e.preventDefault(); const err = new Error(e.message || 'the developer stopped'); this.fail(err); this.w.terminate(); this.start(); };
@@ -273,6 +273,19 @@ $('#tools').onclick = (e) => { const b = e.target.closest('.tool'); if (!b) retu
   $('#tools').querySelectorAll('.tool').forEach((x) => x.setAttribute('aria-selected', x === b)); drawPanel(); if (tool === 'film') thumbs(); };
 const optRow = (key) => { const [label, items, note] = OPTS[key];
   return `<div class="row"><h2>${label}</h2><div class="opts" data-key="${key}">${items.map(([v, l]) => `<button class="opt" type="button" data-v="${v}" aria-pressed="${String(st[key]) === String(v)}">${l}</button>`).join('')}</div></div>${note ? `<p class="note">${note}</p>` : ''}`; };
+// Sliders: on iPhone a range only moves if you catch its small knob, and a tap on the track does nothing.
+// Here a touch anywhere on the slider jumps the knob there and drags it, and the filled part of the track follows.
+const fill = (r) => r.style.setProperty('--p', ((r.value - r.min) / (r.max - r.min) * 100) + '%');
+function touchRange(r) {
+  fill(r); r.addEventListener('input', () => fill(r));
+  const to = (e) => { const b = r.getBoundingClientRect(), k = 13, f = Math.max(0, Math.min(1, (e.clientX - b.left - k) / (b.width - 2 * k)));
+    const step = +r.step || 1, v = Math.round((+r.min + f * (r.max - r.min)) / step) * step, nv = String(+v.toFixed(4));
+    if (nv !== r.value) { r.value = nv; r.dispatchEvent(new Event('input', { bubbles: true })); } };
+  r.addEventListener('pointerdown', (e) => { if (e.pointerType !== 'touch' && e.pointerType !== 'pen') return; e.preventDefault(); try { r.setPointerCapture(e.pointerId); } catch {} r.dataset.drag = 1; to(e); });
+  r.addEventListener('pointermove', (e) => { if (r.dataset.drag) { e.preventDefault(); to(e); } });
+  const end = () => { if (!r.dataset.drag) return; delete r.dataset.drag; r.dispatchEvent(new Event('change', { bubbles: true })); };
+  r.addEventListener('pointerup', end); r.addEventListener('pointercancel', end);
+}
 const slider = (id, label, min, max, step, val, fmt) => `<div class="slide"><label for="${id}">${label}</label><input id="${id}" type="range" min="${min}" max="${max}" step="${step}" value="${val}"><output for="${id}">${fmt(val)}</output></div>`;
 const fmtEv = (v) => (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(+v).toFixed(1);
 function drawPanel() {
@@ -281,6 +294,7 @@ function drawPanel() {
   else if (tool === 'film') h = `<div class="strip" id="strip"></div>${slider('strength', 'Strength', 0, 100, 1, st.strength, (v) => v)}`;
   else h = PANELS[tool].map(optRow).join('') + (tool === 'light' ? slider('trim', files.length > 1 ? 'This photo' : 'Brightness', -1, 1, 0.1, trims[cur] || 0, fmtEv) : '');
   p.innerHTML = h; p.scrollTop = 0;
+  p.querySelectorAll('input[type=range]').forEach(touchRange);
   if (tool === 'film') { drawStrip(); const r = $('#strength'); r.onpointerdown = r.onkeydown = () => { if (!r.dataset.held) { remember(); r.dataset.held = 1; } };
     r.oninput = () => { st.strength = +r.value; r.nextElementSibling.textContent = r.value; showMix(); }; r.onchange = () => { delete r.dataset.held; save(); syncTop(); }; }
   if (tool === 'light') { const r = $('#trim'); r.onpointerdown = r.onkeydown = () => { if (!r.dataset.held) { remember(); r.dataset.held = 1; } };
