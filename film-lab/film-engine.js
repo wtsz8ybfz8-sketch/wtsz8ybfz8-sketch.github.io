@@ -12,10 +12,6 @@ const BODIES = {
   vignette: [0.55, 2.0], corner_soft: 0.85, ca: 0.0016, mtf_um: 22, bloom: 0.08, flash: true, fixed_exposure: { f: 10, t: 1 / 125 } },
  ae1: { name: 'Canon AE-1', kind: '35mm SLR', frame_mm: 36, aspect: 1.5, stock: 'cinestill800t', stocks: null,
   vignette: [0.32, 2.2], corner_soft: 0.30, ca: 0, mtf_um: 12, bloom: 0.06, flash: false, fixed_exposure: null },
- fm2: { name: 'Nikon FM2', kind: '35mm SLR', frame_mm: 36, aspect: 1.5, stock: 'pro400h', stocks: null,
-  vignette: [0.22, 2.2], corner_soft: 0.20, ca: 0, mtf_um: 9, bloom: 0.05, flash: false, fixed_exposure: null },
- flash_ps: { name: 'Point-and-shoot', kind: '35mm compact, direct flash', frame_mm: 36, aspect: 1.5, stock: 'gold', stocks: null,
-  vignette: [0.30, 2.0], corner_soft: 0.40, ca: 0, mtf_um: 14, bloom: 0.05, flash: 'always', ambient_drop: 1.7, fixed_exposure: null },
  m6: { name: 'Leica M6', kind: '35mm rangefinder', frame_mm: 36, aspect: 1.5, stock: 'hp5', stocks: null,
   vignette: [0.30, 2.2], corner_soft: 0.20, ca: 0, mtf_um: 10, bloom: 0.04, flash: false, fixed_exposure: null },
  // v2 additions: lens/format character from published specs, NOT yet calibrated against real scans
@@ -23,17 +19,26 @@ const BODIES = {
   vignette: [0.34, 2.1], corner_soft: 0.30, ca: 0.0005, mtf_um: 10, bloom: 0.05, flash: false, fixed_exposure: null },
  t4: { name: 'Yashica T4', kind: '35mm compact, Tessar', frame_mm: 36, aspect: 1.5, stock: 'portra400', stocks: null,
   vignette: [0.30, 2.2], corner_soft: 0.22, ca: 0, mtf_um: 8, bloom: 0.04, flash: false, fixed_exposure: null },
- k1000: { name: 'Pentax K1000', kind: '35mm SLR, 50mm', frame_mm: 36, aspect: 1.5, stock: 'gold', stocks: null,
-  vignette: [0.20, 2.3], corner_soft: 0.18, ca: 0, mtf_um: 10, bloom: 0.04, flash: false, fixed_exposure: null },
  rollei: { name: 'Rolleiflex 2.8F', kind: '120 TLR, 6x6', frame_mm: 56, aspect: 1, stock: 'pro400h',
-  stocks: ['portra400', 'pro400h', 'cinestill800t', 'gold', 'hp5', 'ektar100', 'superia400', 'portra800', 'trix400'],
+  stocks: ['portra400', 'pro400h', 'cinestill800t', 'cinestill400d', 'gold', 'hp5', 'ektar100', 'e100', 'superia400', 'portra800', 'trix400', 'delta3200'],
   vignette: [0.22, 2.2], corner_soft: 0.20, ca: 0, mtf_um: 8, bloom: 0.04, flash: false, fixed_exposure: null },
- canon_ae1p: { name: 'Canon Sure Shot', kind: '35mm point-and-shoot, flash', frame_mm: 36, aspect: 1.5, stock: 'gold', stocks: null,
+ sureshot: { name: 'Canon Sure Shot', kind: '35mm point-and-shoot, flash', frame_mm: 36, aspect: 1.5, stock: 'gold', stocks: null,
   vignette: [0.40, 2.0], corner_soft: 0.45, ca: 0.0008, mtf_um: 15, bloom: 0.06, flash: 'always', ambient_drop: 1.4, fixed_exposure: null },
  // new in v2, not yet calibrated to scans: 6x6 frame (56 mm), so grain and halation are finer
  hasselblad: { name: 'Hasselblad 500C/M', kind: '120 medium format, 6x6', frame_mm: 56, aspect: 1, stock: 'portra400',
-  stocks: ['portra400', 'pro400h', 'cinestill800t', 'gold', 'hp5', 'ektar100', 'superia400', 'portra800', 'trix400'],
+  stocks: ['portra400', 'pro400h', 'cinestill800t', 'cinestill400d', 'gold', 'hp5', 'ektar100', 'e100', 'superia400', 'portra800', 'trix400', 'delta3200'],
   vignette: [0.18, 2.2], corner_soft: 0.10, ca: 0, mtf_um: 7, bloom: 0.03, flash: false, fixed_exposure: null },
+ // Ricoh GR1: 28mm f/2.8 GR lens; reviews: "The lens is sharp!", "a good amount of contrast", "a touch of vignetting" (35mmc)
+ gr1: { name: 'Ricoh GR1', kind: '35mm compact, 28mm f/2.8', frame_mm: 36, aspect: 1.5, stock: 'trix400', stocks: null,
+  vignette: [0.26, 2.2], corner_soft: 0.14, ca: 0, mtf_um: 7, bloom: 0.03, flash: false, fixed_exposure: null },
+ // Fuji Natura Classica: 28-56mm f/2.8-5.4 zoom made for Natura 1600; its night portrait mode blends a slow shutter
+ // with the flash, so the background keeps its ambient light instead of going black (Natura S manual and reviews)
+ natura: { name: 'Fuji Natura Classica', kind: '35mm compact, night flash', frame_mm: 36, aspect: 1.5, stock: 'superia400', stocks: null,
+  vignette: [0.32, 2.1], corner_soft: 0.30, ca: 0.0004, mtf_um: 11, bloom: 0.05, flash: 'always', ambient_drop: 0.6, fixed_exposure: null },
+ // Mamiya 7 + 80mm f/4: 6x7 frame, 56 x 69.5 mm; Ken Rockwell: "sharp at every aperture", "no visible light falloff, even at f/4", "no distortion"
+ mamiya7: { name: 'Mamiya 7', kind: '120 rangefinder, 6x7', frame_mm: 69.5, aspect: 69.5 / 56, stock: 'portra400',
+  stocks: ['portra400', 'pro400h', 'cinestill800t', 'cinestill400d', 'gold', 'hp5', 'ektar100', 'e100', 'superia400', 'portra800', 'trix400', 'delta3200'],
+  vignette: [0.08, 2.2], corner_soft: 0.06, ca: 0, mtf_um: 6, bloom: 0.03, flash: false, fixed_exposure: null },
 };
 const STOCKS = {
  portra400: { hlDesat: 0.3, name: 'Kodak Portra 400', short: 'Portra 400', edge: 'KODAK PORTRA 400', iso: 400, exposure_ev: 0.5, wb: [1, 1, 1],
@@ -74,6 +79,23 @@ const STOCKS = {
  hp5: { hlDesat: 0, name: 'Ilford HP5 Plus', short: 'HP5 Plus', edge: 'ILFORD HP5 PLUS', iso: 400, exposure_ev: 0, wb: [1, 1, 1],
   lo: [0.045, 0.045, 0.045], hi: [0.955, 0.955, 0.955], mid: [0, 0, 0], k_lo: 0.78, k_hi: 0.55, sat: 0, hues: [],
   halation: [0.05, 0.004, [1, 1, 1]], adjacency: 0.25, grain: { um: 20, amp: 0.030, chroma: 0, coarse: 0.50 }, mono: [0.30, 0.56, 0.14] },
+ // Ektachrome E100 (Kodak E-4000): EI 100 daylight, RMS granularity 8 "extremely fine", "neutral color balance",
+ // "moderately enhanced color saturation", low D-min for clean whites. Reversal film: deep blacks, short highlight latitude.
+ e100: { hlDesat: 0.06, name: 'Kodak Ektachrome E100', short: 'Ektachrome E100', edge: 'KODAK E100', iso: 100, exposure_ev: 0, wb: [1, 1, 1], reversal: true,
+  lo: [0.018, 0.018, 0.020], hi: [0.985, 0.982, 0.978], mid: [0, 0, 0.02], k_lo: 0.98, k_hi: 0.66, sat: 1.16,
+  hues: [[250, 40, -4, 1.10, 0], [140, 45, -4, 1.06, 0], [25, 25, 2, 1.04, 0]],
+  halation: [0.05, 0.004, [1, 0.40, 0.10]], adjacency: 0.18, grain: { um: 6, amp: 0.012, chroma: 0.28, coarse: 0.22 }, mono: null },
+ // CineStill 400D: daylight colour, ISO 400 (200 to 800), "soft color palette", "warm skin tones", "slight lean to green
+ // in the shadows", "fine grain"; no anti-halation layer, so the same red halation as 800T (Japan Camera Hunter review)
+ cinestill400d: { hlDesat: 0.25, name: 'CineStill 400D', short: 'CineStill 400D', edge: 'CINESTILL 400D', iso: 400, exposure_ev: 0.3, wb: [1, 1, 1],
+  lo: [0.050, 0.062, 0.054], hi: [0.968, 0.955, 0.935], mid: [-0.04, 0, 0.05], k_lo: 0.62, k_hi: 0.44, sat: 1.0,
+  hues: [[140, 45, 6, 0.90, 0], [250, 40, -8, 0.92, 0], [55, 30, 2, 1.0, 0.01], [25, 25, 3, 0.96, 0]],
+  halation: [1.2, 0.006, [1, 0.22, 0.04]], adjacency: 0.14, grain: { um: 12, amp: 0.024, chroma: 0.36, coarse: 0.35 }, mono: null },
+ // Ilford Delta 3200: ISO 1000 true speed, made to be shot at EI 1600 to 6400 (Ilford data sheet), so a frame at 3200 is
+ // pushed: hard shadows and the heaviest grain in the range
+ delta3200: { hlDesat: 0, name: 'Ilford Delta 3200', short: 'Delta 3200', edge: 'ILFORD DELTA 3200', iso: 3200, exposure_ev: -0.3, wb: [1, 1, 1],
+  lo: [0.050, 0.050, 0.050], hi: [0.945, 0.945, 0.945], mid: [0, 0, 0], k_lo: 0.86, k_hi: 0.58, sat: 0, hues: [],
+  halation: [0.06, 0.004, [1, 1, 1]], adjacency: 0.30, grain: { um: 30, amp: 0.050, chroma: 0, coarse: 0.65 }, mono: [0.30, 0.56, 0.14] },
 };
 // lab scan rendition, applied after the film (display-referred). From published lab comparisons,
 // not measured from scanner files: Frontier = punchier, warmer, deeper blacks, golden skin;
@@ -361,7 +383,7 @@ function develop(rgba, w, h, bodyKey, stockKey, opts) {
     for (let y = 0; y < h; y += step) for (let x = 0; x < w; x += step) { const i = y * w + x; idx.push(i); tgt.push(l2s(S2L[rgba[i * 4]] * LR + S2L[rgba[i * 4 + 1]] * LG + S2L[rgba[i * 4 + 2]] * LB)); }
     const want = median(tgt) + 0.04 * Math.max(0, cam.exposure_ev);   // stocks shot over (Portra, Pro 400H) keep a slightly airier print
     const meter = (f) => { const v = new Float64Array(idx.length); for (let k = 0; k < idx.length; k++) { const i = idx[k]; px[0] = R[i] * f; px[1] = G[i] * f; px[2] = B[i] * f; film.a(px); film.b(px); tone(px); v[k] = px[0] * LR + px[1] * LG + px[2] * LB; } return median(v); };
-    const strength = cam.fixed_exposure || cam.flash === 'always' ? 0.5 : 1;   // disposables and direct flash keep part of their exposure character
+    const strength = cam.reversal ? 0.25 : cam.fixed_exposure || cam.flash === 'always' ? 0.5 : 1;   // a slide is the final picture: a lab can only nudge its scan   // disposables and direct flash keep part of their exposure character
     let lo2 = -2.5, hi2 = 3.5;
     for (let it = 0; it < 18; it++) { const m = (lo2 + hi2) / 2; if (meter(Math.pow(2, m)) < want) lo2 = m; else hi2 = m; }
     const evA = strength * (lo2 + hi2) / 2 + (Number.isFinite(o.trim) ? o.trim : 0), fA = Math.pow(2, evA);
@@ -487,12 +509,12 @@ function lut(stockKey, opts, size) {
 // 3:2 crop of a w x h frame (filmcam step 9)
 function frameFor(ww, hh, asp) {
   if (asp === 1) { const s = Math.min(ww, hh); return { w: s, h: s, ox: Math.floor((ww - s) / 2), oy: Math.floor((hh - s) / 2) }; }
-  return frame32(ww, hh);
+  return frame32(ww, hh, asp || 1.5);
 }
-function frame32(ww, hh) {
-  let tw, th;
-  if (ww >= hh) { if (ww / hh < 1.5) { tw = ww; th = Math.floor(ww / 1.5); } else { tw = Math.floor(hh * 1.5); th = hh; } }
-  else { if (hh / ww < 1.5) { th = hh; tw = Math.floor(hh / 1.5); } else { th = Math.floor(ww * 1.5); tw = ww; } }
+function frame32(ww, hh, a) {
+  let tw, th; a = a || 1.5;
+  if (ww >= hh) { if (ww / hh < a) { tw = ww; th = Math.floor(ww / a); } else { tw = Math.floor(hh * a); th = hh; } }
+  else { if (hh / ww < a) { th = hh; tw = Math.floor(hh / a); } else { th = Math.floor(ww * a); tw = ww; } }
   th = Math.min(th, hh); tw = Math.min(tw, ww);
   return { w: tw, h: th, ox: Math.floor((ww - tw) / 2), oy: Math.floor((hh - th) / 2) };
 }

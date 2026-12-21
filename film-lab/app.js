@@ -7,6 +7,7 @@ const isTouch = matchMedia('(pointer: coarse)').matches;
 if (!isTouch) $('#save').textContent = 'Download';
 const st = { body: 'contax_t2', stock: 'portra400', scanner: 'frontier', push: 0, border: 'none', frame: 'camera', flash: 'auto', soft: 2, date: 'off', dust: 'off', leak: 'off', expo: 'auto' };
 try { Object.assign(st, JSON.parse(localStorage.getItem('filmlab3') || '{}')); } catch {}
+{ const MOVED = { canon_ae1p: 'sureshot', flash_ps: 'natura', k1000: 'ae1', fm2: 'ae1' }; if (MOVED[st.body]) st.body = MOVED[st.body]; }   // cameras renamed or replaced 21 Dec 2026
 if (!BODIES[st.body]) st.body = 'contax_t2';
 if (!STOCKS[st.stock]) st.stock = BODIES[st.body].stock;
 let files = [], meta = [], outputs = [], jid = 0;
@@ -14,7 +15,7 @@ const jobs = new Map(); let worker;
 // if the developer crashes (most often a full-size photo running out of memory on a phone), fail what it held
 // and start a fresh one, so the next develop still works
 function startWorker() {
-  worker = new Worker('worker.js?v=20261221d');
+  worker = new Worker('worker.js?v=20261221e');
   worker.onmessage = (e) => { const j = jobs.get(e.data.id); jobs.delete(e.data.id); e.data.error ? j.no(new Error(e.data.error)) : j.ok(e.data); };
   worker.onerror = (e) => { e.preventDefault && e.preventDefault(); const err = new Error(e.message || 'the developer stopped'); for (const j of jobs.values()) j.no(err); jobs.clear(); worker.terminate(); startWorker(); };
 }
@@ -120,7 +121,7 @@ function bordered(r, kind, n) {
   if (kind === 'none') return finish(src, n);
   const body = BODIES[st.body], stock = STOCKS[st.stock], port = r.h > r.w;
   const L = port ? r.h : r.w, S = port ? r.w : r.h;                 // film runs along the long edge
-  const mm = L / body.frame_mm, sq = body.aspect === 1;
+  const mm = L / body.frame_mm, sq = body.frame_mm > 40;   // 120 roll film: no perforations
   let padL, padS;
   if (kind === 'white') padL = padS = Math.round(S * 0.05);
   else if (kind === 'black') padL = padS = Math.round(mm * 1.2);
@@ -177,7 +178,7 @@ $('#bodies').addEventListener('click', (e) => { const b = e.target.closest('.bod
 let thumbGen = 0;
 async function thumbs() {
   const g = ++thumbGen, list = Object.keys(STOCKS).filter((s) => okStock(st.body, s));
-  $('#stocks').innerHTML = list.map((k) => `<button type="button" class="frame" data-k="${k}" aria-pressed="${k === st.stock}"><span class="pic${BODIES[st.body].aspect === 1 ? ' sq' : ''}"><span class="wait"></span></span><b>${STOCKS[k].short}</b></button>`).join('');
+  $('#stocks').innerHTML = list.map((k) => `<button type="button" class="frame" data-k="${k}" aria-pressed="${k === st.stock}"><span class="pic${BODIES[st.body].aspect === 1 ? ' sq' : ''}"${BODIES[st.body].aspect !== 1 && BODIES[st.body].aspect !== 1.5 ? ` style="aspect-ratio:${BODIES[st.body].aspect.toFixed(3)}"` : ''}><span class="wait"></span></span><b>${STOCKS[k].short}</b></button>`).join('');
   await Promise.race([prevJob.catch(() => {}), new Promise((ok) => setTimeout(ok, 15000))]);   // the preview goes first, but never holds the films back for long
   for (const k of list) {
     if (g !== thumbGen) return;
