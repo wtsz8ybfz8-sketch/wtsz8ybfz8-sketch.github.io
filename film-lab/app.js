@@ -15,7 +15,7 @@ const jobs = new Map(); let worker;
 // if the developer crashes (most often a full-size photo running out of memory on a phone), fail what it held
 // and start a fresh one, so the next develop still works
 function startWorker() {
-  worker = new Worker('worker.js?v=20261221g');
+  worker = new Worker('worker.js?v=20261221h');
   worker.onmessage = (e) => { const j = jobs.get(e.data.id); jobs.delete(e.data.id); e.data.error ? j.no(new Error(e.data.error)) : j.ok(e.data); };
   worker.onerror = (e) => { e.preventDefault && e.preventDefault(); const err = new Error(e.message || 'the developer stopped'); for (const j of jobs.values()) j.no(err); jobs.clear(); worker.terminate(); startWorker(); };
 }
@@ -104,13 +104,23 @@ const stamp = (ms) => { const d = new Date(ms); return `'${String(d.getFullYear(
 function finish(c, n) {
   if (st.dust !== 'on') return c;
   const x = c.getContext('2d'), w = c.width, h = c.height, big = Math.max(w, h), rnd = mulberry(n * 977 + w);
-  x.save(); x.globalAlpha = 0.8; x.fillStyle = '#f3efe6';
-  for (let i = 0; i < 70; i++) { const r = big * (0.0003 + rnd() * rnd() * 0.0016); x.beginPath(); x.arc(rnd() * w, rnd() * h, r, 0, 6.283); x.fill(); }
-  x.lineWidth = Math.max(1, big * 0.0005);
-  for (let i = 0; i < 4; i++) { // emulsion scratches pick up the dye layer they cut: cyan or magenta
-    x.strokeStyle = rnd() < 0.5 ? 'rgba(120,235,255,.6)' : 'rgba(255,120,220,.55)';
-    let px = rnd() * w, py = rnd() * h; x.beginPath(); x.moveTo(px, py);
-    for (let k = 0; k < 6; k++) { px += (rnd() - 0.5) * big * 0.012; py += (rnd() - 0.2) * big * 0.02; x.lineTo(px, py); } x.stroke();
+  x.save(); x.globalAlpha = 0.8; x.fillStyle = '#f3efe6';   // dust blocks light on the negative, so it scans white
+  for (let i = 0; i < 45; i++) { const r = big * (0.0003 + rnd() * rnd() * 0.0016); x.beginPath(); x.arc(rnd() * w, rnd() * h, r, 0, 6.283); x.fill(); }
+  x.strokeStyle = '#f3efe6'; x.lineCap = 'round';
+  for (let i = 0; i < 2; i++) { // fibres and hairs: thin white curls
+    const len = big * (0.02 + rnd() * 0.05), a = rnd() * 6.283, px = rnd() * w, py = rnd() * h;
+    x.lineWidth = Math.max(1, big * 0.0004); x.beginPath(); x.moveTo(px, py);
+    x.quadraticCurveTo(px + Math.cos(a + 1) * len * 0.6, py + Math.sin(a + 1) * len * 0.6, px + Math.cos(a) * len, py + Math.sin(a) * len); x.stroke();
+  }
+  // Scratches run the length of the film (cassette lips and rollers), so they are straight and parallel to the long edge.
+  // Base-side scratches scatter light and scan white; emulsion scratches strip dye or silver and scan dark.
+  const along = w >= h, mono = !!STOCKS[st.stock].mono, ns = 1 + (rnd() < 0.5 ? 1 : 0);
+  x.lineWidth = Math.max(1, big * 0.00035); x.lineCap = 'butt';
+  for (let i = 0; i < ns; i++) {
+    x.strokeStyle = rnd() < 0.7 ? 'rgba(245,242,235,.5)' : mono ? 'rgba(8,8,8,.5)' : 'rgba(70,34,6,.45)';
+    const t = rnd(), drift = (rnd() - 0.5) * 0.004 * big; x.beginPath();
+    if (along) { x.moveTo(0, t * h); x.lineTo(w, t * h + drift); } else { x.moveTo(t * w, 0); x.lineTo(t * w + drift, h); }
+    x.stroke();
   }
   x.restore(); return c;
 }
@@ -297,7 +307,8 @@ $('#save').addEventListener('click', () => { if (outputs.length) saveFiles(outpu
 // ---- the current look as a .cube LUT (colour and tone; spatial effects need the full develop)
 $('#lut').addEventListener('click', () => {
   const s = STOCKS[st.stock], sc = E.SCANNERS[st.scanner].name, pushTxt = st.push ? (st.push > 0 ? ' push ' + st.push : ' pull ' + -st.push) : '';
-  const title = `Film Lab ${s.short} ${sc}${pushTxt}`, txt = E.lut(st.stock, { push: st.push, scanner: st.scanner, trim: TRIM[st.expo] || 0, title }, 33);
+  const ceTxt = st.camEv ? ` shot ${st.camEv > 0 ? '+' : ''}${st.camEv}` : '', exTxt = st.expired ? ` expired ${st.expired * 10} yrs` : '';
+  const title = `Film Lab ${s.short} ${sc}${pushTxt}${ceTxt}${exTxt}`, txt = E.lut(st.stock, { push: st.push, scanner: st.scanner, trim: TRIM[st.expo] || 0, camEv: st.camEv, expired: st.expired, title }, 33);
   const name = title.replace(/[^A-Za-z0-9]+/g, '_').replace(/_+$/, '') + '.cube';
   saveFiles([new File([txt], name, { type: 'text/plain' })]);
 });

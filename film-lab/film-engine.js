@@ -399,23 +399,7 @@ function develop(rgba, w, h, bodyKey, stockKey, opts) {
   // ("some moving toward the blue and others toward the magenta or the yellow", Pop Photo). Negative-film camera
   // exposure: Dehancer's Portra 400 test: over holds shadow detail, highlights lean yellow-green and shadows cyan;
   // under loses shadow detail, highlights lean red and shadows go cold.
-  const EXC = { gold: [0.010, 0.006, -0.020], ultramax400: [0.010, 0.006, -0.020], superia400: [0.012, -0.012, 0.006], pro400h: [0.012, -0.012, 0.006] };
-  const exc = cam.mono ? [0, 0, 0] : EXC[stockKey || body.stock] || [-0.010, -0.002, 0.016];
-  const camOver = !cam.reversal && ce > 0 ? ce : 0, camUnder = !cam.reversal && ce < 0 ? -ce : 0;
-  const disp = camOver || camUnder || ex ? (q) => {
-    let Y = q[0] * LR + q[1] * LG + q[2] * LB;
-    const sh = 1 - sstep(0, 0.45, Y), hi = sstep(0.55, 1, Y);
-    if (camOver) { const k = camOver, c = 1 - 0.05 * k, sat = 1 - 0.05 * k;
-      for (let c2 = 0; c2 < 3; c2++) q[c2] = Y + (q[c2] - Y) * sat;
-      for (let c2 = 0; c2 < 3; c2++) q[c2] = 0.5 + (q[c2] - 0.5) * c + 0.02 * k * sh;
-      q[0] += k * (0.004 * hi - 0.005 * sh); q[1] += k * 0.006 * hi; q[2] += k * (-0.010 * hi + 0.004 * sh); }
-    if (camUnder) { const m = camUnder, fog = 0.06 + 0.02 * m, wgt = sh * 0.35 * m;
-      for (let c2 = 0; c2 < 3; c2++) q[c2] = q[c2] * (1 - wgt) + fog * wgt;   // thin shadows print as a flat muddy grey
-      q[0] += m * (0.008 * hi - 0.006 * sh); q[2] += m * 0.010 * sh; }
-    if (ex) { Y = q[0] * LR + q[1] * LG + q[2] * LB; const c = 1 - 0.08 * ex, sat = 1 - 0.12 * ex, fog = 0.025 * ex;
-      for (let c2 = 0; c2 < 3; c2++) q[c2] = Y + (q[c2] - Y) * sat;
-      for (let c2 = 0; c2 < 3; c2++) q[c2] = 0.5 + (q[c2] - 0.5) * c + fog * (1 - q[c2]) + exc[c2] * ex * (0.6 + 0.4 * sh); }
-  } : null;
+  const disp = makeDisp(cam, stockKey || body.stock, ce, ex);
   for (let i = 0; i < N; i++) {
     px[0] = R[i]; px[1] = G[i]; px[2] = B[i]; film.a(px);
     let r = px[0], g = px[1], b = px[2];
@@ -446,6 +430,26 @@ function develop(rgba, w, h, bodyKey, stockKey, opts) {
   return { pixels: out, log };
 }
 
+// display-space step for camera exposure (negative film) and expired film; shared by develop() and lut()
+function makeDisp(cam, key, ce, ex) {
+  const EXC = { gold: [0.010, 0.006, -0.020], ultramax400: [0.010, 0.006, -0.020], superia400: [0.012, -0.012, 0.006], pro400h: [0.012, -0.012, 0.006] };
+  const exc = cam.mono ? [0, 0, 0] : EXC[key] || [-0.010, -0.002, 0.016];
+  const camOver = !cam.reversal && ce > 0 ? ce : 0, camUnder = !cam.reversal && ce < 0 ? -ce : 0;
+  return camOver || camUnder || ex ? (q) => {
+    let Y = q[0] * LR + q[1] * LG + q[2] * LB;
+    const sh = 1 - sstep(0, 0.45, Y), hi = sstep(0.55, 1, Y);
+    if (camOver) { const k = camOver, c = 1 - 0.05 * k, sat = 1 - 0.05 * k;
+      for (let c2 = 0; c2 < 3; c2++) q[c2] = Y + (q[c2] - Y) * sat;
+      for (let c2 = 0; c2 < 3; c2++) q[c2] = 0.5 + (q[c2] - 0.5) * c + 0.02 * k * sh;
+      q[0] += k * (0.004 * hi - 0.005 * sh); q[1] += k * 0.006 * hi; q[2] += k * (-0.010 * hi + 0.004 * sh); }
+    if (camUnder) { const m = camUnder, fog = 0.06 + 0.02 * m, wgt = sh * 0.35 * m;
+      for (let c2 = 0; c2 < 3; c2++) q[c2] = q[c2] * (1 - wgt) + fog * wgt;   // thin shadows print as a flat muddy grey
+      q[0] += m * (0.008 * hi - 0.006 * sh); q[2] += m * 0.010 * sh; }
+    if (ex) { Y = q[0] * LR + q[1] * LG + q[2] * LB; const c = 1 - 0.08 * ex, sat = 1 - 0.12 * ex, fog = 0.025 * ex;
+      for (let c2 = 0; c2 < 3; c2++) q[c2] = Y + (q[c2] - Y) * sat;
+      for (let c2 = 0; c2 < 3; c2++) q[c2] = 0.5 + (q[c2] - 0.5) * c + fog * (1 - q[c2]) + exc[c2] * ex * (0.6 + 0.4 * sh); }
+  } : null;
+}
 // ---- per-pixel film stages, in linear light. a(): crosstalk, saturation, characteristic curve, hue signature,
 // gamut floor (output linear sRGB). b(): to display sRGB, dye highlight desaturation. Grain sits between them in develop().
 function makeFilm(cam, push) {
@@ -518,15 +522,16 @@ function lut(stockKey, opts, size) {
   const pre = (r, g, b) => { // the develop() stages before the curve that are per pixel: highlight headroom and white balance
     const L = Math.max(r, 0.85 * g, 0.7 * b); let t = (L - 0.8) / 0.2; t = t < 0 ? 0 : t > 1 ? 1 : t; t *= t; const m = 1 + 2 * t;
     p[0] = r * m * cam.wb[0]; p[1] = g * m * cam.wb[1]; p[2] = b * m * cam.wb[2]; };
-  const run = (r, g, b, f) => { pre(r, g, b); p[0] *= f; p[1] *= f; p[2] *= f; film.a(p); film.b(p); tone(p); };
+  const ce = Math.max(-2, Math.min(3, +o.camEv || 0)), ex = Math.max(0, Math.min(3, Math.round(+o.expired || 0))), disp = makeDisp(cam, stockKey, ce, ex);
+  const run = (r, g, b, f, d) => { pre(r, g, b); p[0] *= f; p[1] *= f; p[2] *= f; film.a(p); film.b(p); tone(p); if (d && disp) disp(p); };
   const grey = s2l(118 / 255), want = 118 / 255 + 0.04 * Math.max(0, stock.exposure_ev);
   let lo2 = -2.5, hi2 = 3.5;
   for (let it = 0; it < 24; it++) { const m = (lo2 + hi2) / 2; run(grey, grey, grey, Math.pow(2, m)); if (p[0] * LR + p[1] * LG + p[2] * LB < want) lo2 = m; else hi2 = m; }
-  const f = Math.pow(2, (lo2 + hi2) / 2 + (Number.isFinite(o.trim) ? o.trim : 0));
+  const f = Math.pow(2, (lo2 + hi2) / 2 + (Number.isFinite(o.trim) ? o.trim : 0) + (stock.reversal ? ce : 0));   // a slide keeps its camera exposure
   const cl = (v) => (v < 0 ? 0 : v > 1 ? 1 : v).toFixed(6);
-  const lines = [`TITLE "${(o.title || 'Film Lab ' + stock.short).replace(/"/g, '')}"`, '# Film Lab: colour and tone only. Grain, halation, softness and vignette are not in a LUT.', '# Input and output: sRGB (Rec.709 primaries, sRGB transfer).', `LUT_3D_SIZE ${n}`, 'DOMAIN_MIN 0 0 0', 'DOMAIN_MAX 1 1 1'];
+  const lines = [`TITLE "${(o.title || 'Film Lab ' + stock.short).replace(/"/g, '')}"`, '# Film Lab: colour and tone only, camera exposure and expired film included. Grain, halation, softness and vignette are not in a LUT.', '# Input and output: sRGB (Rec.709 primaries, sRGB transfer).', `LUT_3D_SIZE ${n}`, 'DOMAIN_MIN 0 0 0', 'DOMAIN_MAX 1 1 1'];
   for (let bi = 0; bi < n; bi++) for (let gi = 0; gi < n; gi++) for (let ri = 0; ri < n; ri++) { // .cube order: red fastest
-    run(s2l(ri / (n - 1)), s2l(gi / (n - 1)), s2l(bi / (n - 1)), f);
+    run(s2l(ri / (n - 1)), s2l(gi / (n - 1)), s2l(bi / (n - 1)), f, true);
     lines.push(`${cl(p[0])} ${cl(p[1])} ${cl(p[2])}`);
   }
   return lines.join('\n') + '\n';
