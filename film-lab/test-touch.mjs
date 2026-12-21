@@ -9,6 +9,22 @@ for (const [w,h,tag] of [[375,667,'iPhone SE'],[390,844,'iPhone 14'],[430,932,'i
   const p = await ctx.newPage(); const errs=[]; p.on('pageerror',e=>errs.push(e.message));
   const cdp = await ctx.newCDPSession(p);
   const tapEl = async (sel) => { await p.$eval(sel, e=>e.scrollIntoView({block:'nearest',inline:'nearest'})); const r=await p.locator(sel).first().boundingBox(); await p.touchscreen.tap(r.x+r.width/2, r.y+r.height/2); await p.waitForTimeout(250); };
+  // one photo: the photo must stay on screen, big, in every tool, and redevelop in place when a film is tapped
+  await p.goto(url); await p.setInputFiles('#pick',[P+'phone-test.jpg']);
+  await p.waitForFunction(()=>document.querySelector('#after').naturalWidth>0,null,{timeout:120000}); await p.waitForTimeout(800);
+  let box0=null;
+  for (const t of ['camera','film','light','lab','extras','frame']) {
+    await tapEl(`.tool[data-t=${t}]`); await p.waitForTimeout(200);
+    const s = await p.evaluate(()=>{ const r=document.querySelector('#stage').getBoundingClientRect(), a=document.querySelector('#after'); return {top:Math.round(r.top),h:Math.round(r.height),w:Math.round(r.width),nat:a.naturalWidth,vis:getComputedStyle(a).visibility}; });
+    if (s.h < h*0.35 || !s.nat) fails.push(`${tag}: one photo, ${t} tool: photo area is ${s.h}px tall (needs at least ${Math.round(h*0.35)}px)`);
+    if (box0 && (Math.abs(s.top-box0.top)>1 || Math.abs(s.h-box0.h)>1)) fails.push(`${tag}: one photo: the photo moved or resized when opening ${t} (${box0.h}px -> ${s.h}px)`);
+    box0 = box0 || s; notes.push(`${tag}: one photo, ${t}: photo ${s.w}x${s.h}`);
+    await p.screenshot({path:`${out}/${tag.replace(/ /g,'')}-one-${t}.png`});
+  }
+  await tapEl('.tool[data-t=film]');
+  { const src0=await p.getAttribute('#after','src'); const k=await p.$eval('#strip', s=>[...s.querySelectorAll('.frame[data-k]')].find(f=>f.getAttribute('aria-pressed')!=='true').dataset.k);
+    await tapEl(`#strip .frame[data-k="${k}"]`); try { await p.waitForFunction((s0)=>document.querySelector('#after').src!==s0 && !document.querySelector('#stage').classList.contains('busy'), src0, {timeout:60000}); } catch { fails.push(`${tag}: one photo: tapping a film did not redevelop the photo`); }
+    await p.screenshot({path:`${out}/${tag.replace(/ /g,'')}-one-film-after-tap.png`}); }
   await p.goto(url); await p.setInputFiles('#pick',[P+'phone-test.jpg',P+'dark-night.jpg']);
   await p.waitForFunction(()=>document.querySelector('#after').src,null,{timeout:120000}); await p.waitForTimeout(1000);
   const sweep = (label) => p.evaluate((label) => { const out=[];

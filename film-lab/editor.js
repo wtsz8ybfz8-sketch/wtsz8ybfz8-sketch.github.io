@@ -23,7 +23,7 @@ const CANCELLED = 'cancelled';
 class Lane {
   constructor() { this.jid = 0; this.start(); }
   start() {
-    this.w = new Worker('worker.js?v=20261221j'); this.jobs = new Map();
+    this.w = new Worker('worker.js?v=20261221k'); this.jobs = new Map();
     this.w.onmessage = (e) => { const j = this.jobs.get(e.data.id); if (!j) return; this.jobs.delete(e.data.id); e.data.error ? j.no(new Error(e.data.error)) : j.ok(e.data); };
     // the developer crashed (most often a full-size photo running out of memory): fail what it held, start a fresh one
     this.w.onerror = (e) => { e.preventDefault && e.preventDefault(); const err = new Error(e.message || 'the developer stopped'); this.fail(err); this.w.terminate(); this.start(); };

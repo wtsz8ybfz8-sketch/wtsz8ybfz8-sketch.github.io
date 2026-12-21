@@ -54,6 +54,7 @@ body[data-step=edit] .edit{display:grid}
 
 /* editor: phone first, the photo takes what's left after the bars */
 .edit{height:100dvh;grid-template-rows:auto auto minmax(0,1fr) auto auto;grid-template-columns:minmax(0,1fr);padding:var(--sa-t) 0 0}
+.top{grid-row:1}.shots{grid-row:2}.stage{grid-row:3}.panel{grid-row:4}.tools{grid-row:5}   /* fixed rows: with one photo the strip is hidden, and the photo must still get the big row */
 .top{display:flex;align-items:center;justify-content:space-between;padding:0 4px;height:48px}
 .top .mid{display:flex;align-items:center}
 .top .back{padding:0 10px;font-weight:600;font-size:15px}
@@ -79,7 +80,7 @@ body[data-step=edit] .edit{display:grid}
 .cap{position:absolute;left:0;top:0;right:0;padding:8px 10px 22px;font-size:12px;color:#f1ece4;text-shadow:0 1px 3px #000;background:linear-gradient(rgba(0,0,0,.62),rgba(0,0,0,0));pointer-events:none}
 .stage.busy .cap::before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--safe);margin-right:7px;vertical-align:1px;animation:p 1s ease-in-out infinite alternate}
 @keyframes p{to{opacity:.25}}
-.panel{background:var(--panel);min-height:184px;max-height:50dvh;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;padding:8px 0 4px}   /* grows to show every row; scrolls only on small phones */
+.panel{background:var(--panel);height:clamp(184px,34dvh,300px);overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;padding:8px 0 4px}   /* the same height in every tool, so the photo never moves or resizes when you switch tools */
 .row{padding:0 14px 6px}
 .row h2{margin:0;font:600 11px 'Archivo Narrow',sans-serif;letter-spacing:.06em;text-transform:uppercase;color:var(--mute)}
 .opts{display:flex;gap:2px 4px;overflow-x:auto;scrollbar-width:none;margin:0 -14px;padding:0 6px}
@@ -140,7 +141,7 @@ input[type=range]:focus-visible{outline:2px solid var(--edge);outline-offset:2px
   .shots{grid-column:1;grid-row:2;padding:10px 16px 0}
   .stage{grid-column:1;grid-row:3;margin:12px 16px 16px}
   .tools{grid-column:2;grid-row:2;border-top:0;border-left:1px solid var(--line);border-bottom:1px solid var(--line);padding:6px 8px 0}
-  .panel{grid-column:2;grid-row:3;height:auto;max-height:none;border-left:1px solid var(--line);padding-top:14px}
+  .panel{grid-column:2;grid-row:3;height:auto;border-left:1px solid var(--line);padding-top:14px}
   .strip{flex-wrap:wrap}
   .frame{width:88px}.frame .pic{--h:59px}
   .sheet.open{align-items:center}
@@ -193,7 +194,7 @@ input[type=range]:focus-visible{outline:2px solid var(--edge);outline-offset:2px
   </div>
 </div>
 
-<script src="film-engine.js?v=20261221j"></script>
-<script src="editor.js?v=20261221j"></script>
+<script src="film-engine.js?v=20261221k"></script>
+<script src="editor.js?v=20261221k"></script>
 </body>
 </html>
