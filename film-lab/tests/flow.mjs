@@ -16,7 +16,8 @@ const meter = () => { window.__clicks = 0; addEventListener('click', (e) => { if
 const idle = (p) => p.waitForFunction(() => !document.querySelector('#stage').classList.contains('busy') && document.querySelector('#after').naturalWidth > 0, null, { timeout: 120000 });
 
 for (const [tag, vp] of [['phone', { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true }], ['desktop', { viewport: { width: 1440, height: 900 } }]]) {
-  const ctx = await b.newContext({ ...vp, acceptDownloads: true }); await ctx.addInitScript(meter);
+  // bypassCSP lets the test's own waits run under the app's content security policy; the app itself is unchanged
+  const ctx = await b.newContext({ ...vp, acceptDownloads: true, bypassCSP: true }); await ctx.addInitScript(meter);
   const p = await ctx.newPage(); const errs = []; p.on('pageerror', (e) => errs.push(e.message));
   await p.goto(URL0);
   // 1. a file that isn't a photo stays on the start screen with a reason
