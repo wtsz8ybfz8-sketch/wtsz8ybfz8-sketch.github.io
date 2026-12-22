@@ -58,7 +58,7 @@ const STOCKS = {
   hues: [[140, 50, 16, 0.80, 0.01], [250, 40, -12, 0.72, 0.02], [55, 30, -2, 0.94, 0.015], [25, 25, -6, 0.88, 0]],
   halation: [0.06, 0.004, [1, 0.45, 0.15]], adjacency: 0.12, grain: { um: 10, amp: 0.020, chroma: 0.30, coarse: 0.30 }, mono: null },
  gold: { hlDesat: 0.2, name: 'Kodak Gold (flash-scan tuned)', short: 'Gold', edge: 'KODAK GOLD 200', iso: 200, exposure_ev: 0.35, wb: [0.97, 1, 0.97],
-  lo: [0.036, 0.032, 0.024], hi: [0.960, 0.950, 0.905], mid: [0.03, -0.06, 0.06], k_lo: 0.85, k_hi: 0.50, sat: 1.05,
+  lo: [0.036, 0.032, 0.024], hi: [0.960, 0.950, 0.905], mid: [0.03, -0.06, 0.06], k_lo: 0.66, k_hi: 0.50, sat: 1.05,
   hues: [[95, 30, 0, 1.12, 0], [55, 35, 6, 0.86, 0], [180, 40, 0, 0.92, 0]],
   halation: [0.08, 0.004, [1, 0.45, 0.12]], adjacency: 0.2, grain: { um: 14, amp: 0.028, chroma: 0.40, coarse: 0.40 }, mono: null },
  ektar100: { hlDesat: 0.10, name: 'Kodak Ektar 100', short: 'Ektar 100', edge: 'KODAK EKTAR 100', iso: 100, exposure_ev: 0.2, wb: [1.01, 1, 0.98],
@@ -127,12 +127,12 @@ const sstep = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a)
 function urand(seed) { let a = seed >>> 0; return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
 // date back: quartz LED imprint as a 7-segment coverage mask at the bottom right of the frame
 const SEG7 = { 0: 'abcdef', 1: 'bc', 2: 'abdeg', 3: 'abcdg', 4: 'bcfg', 5: 'acdfg', 6: 'acdefg', 7: 'abc', 8: 'abcdefg', 9: 'abcdfg' };
-function dateMask(text, w, h, big) {
+function dateMask(text, w, h, big, dy, fh) {
   const m = new Float32Array(w * h), Hd = big * 0.028, Wd = Hd * 0.56, t = Hd * 0.15, gap = Hd * 0.3;
   const rect = (a, b, c, d) => { const x0 = Math.max(0, Math.floor(a)), x1 = Math.min(w, Math.ceil(a + c)), y0 = Math.max(0, Math.floor(b)), y1 = Math.min(h, Math.ceil(b + d));
     for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) m[y * w + x] = 1; };
   let total = 0; for (const ch of text) total += ch === ' ' ? Wd * 0.55 : ch === "'" ? t * 1.6 + gap : Wd + gap;
-  let x = w - big * 0.04 - total; const y0 = h - big * 0.035 - Hd;
+  let x = w - big * 0.04 - total; const y0 = (fh || h) - big * 0.035 - Hd - (dy || 0);
   for (const ch of text) {
     if (ch === ' ') { x += Wd * 0.55; continue; }
     if (ch === "'") { rect(x, y0, t * 1.1, Hd * 0.3); x += t * 1.6 + gap; continue; }
@@ -230,6 +230,8 @@ function develop(rgba, w, h, bodyKey, stockKey, opts) {
   const scan = SCANNERS[o.scanner || 'lab'], push = o.push || 0;
   const W = o.W || w, H = o.H || h, ox = o.ox || 0, oy = o.oy || 0, N = w * h;
   const big = Math.max(W, H), pxum = big / (cam.frame_mm * 1000);
+  // a band of a larger frame (several workers develop one photo together): FH is the frame's height, DY this band's first row in it
+  const FH = o.frameH || h, DY = o.bandY || 0;
   let R = new Float32Array(N), G = new Float32Array(N), B = new Float32Array(N);
   let hl = new Float32Array(N), rad = new Float32Array(N);
   const p3 = !!o.p3;
@@ -311,11 +313,11 @@ function develop(rgba, w, h, bodyKey, stockKey, opts) {
   if (o.leak) {
     // a band of light coming in at one frame edge (worn back seal or door): it burns to yellow-white at the edge,
     // falls off into the frame as red-orange (it reaches the red layer through the base), with brighter streaks.
-    const u = urand((o.seed || 1) ^ 0x1eaf), side = u() < 0.5, yc = h * (0.2 + 0.6 * u()), yspan = h * (0.35 + 0.4 * u()), depth = big * (0.10 + 0.08 * u());
-    const streaks = []; for (let k = 0; k < 3; k++) streaks.push([yc + (u() - 0.5) * yspan, h * (0.01 + 0.03 * u()), 0.6 + 0.8 * u()]);
+    const u = urand((o.seed || 1) ^ 0x1eaf), side = u() < 0.5, yc = FH * (0.2 + 0.6 * u()), yspan = FH * (0.35 + 0.4 * u()), depth = big * (0.10 + 0.08 * u());
+    const streaks = []; for (let k = 0; k < 3; k++) streaks.push([yc + (u() - 0.5) * yspan, FH * (0.01 + 0.03 * u()), 0.6 + 0.8 * u()]);
     for (let y = 0, i = 0; y < h; y++) {
-      const ty = (y - yc) / (yspan / 2), along = Math.exp(-0.5 * ty * ty * 2.2);
-      let st = 0; for (const [sy, sw, sa] of streaks) st += sa * Math.exp(-0.5 * ((y - sy) / sw) ** 2);
+      const Y = y + DY, ty = (Y - yc) / (yspan / 2), along = Math.exp(-0.5 * ty * ty * 2.2);
+      let st = 0; for (const [sy, sw, sa] of streaks) st += sa * Math.exp(-0.5 * ((Y - sy) / sw) ** 2);
       for (let x = 0; x < w; x++, i++) {
         const dx = side ? x + ox : (W - 1 - (x + ox)), g = along * (1 + st) * Math.exp(-dx / depth) * 2.2;
         if (g > 0.002) { R[i] += g; G[i] += g * 0.32; B[i] += g * 0.06; }
@@ -323,7 +325,7 @@ function develop(rgba, w, h, bodyKey, stockKey, opts) {
     }
   }
   if (o.dateText) {
-    const dm = dateMask(o.dateText, w, h, big), blurred = blur(dm, w, h, Math.max(0.5, big * 0.00035)), glow = blur(dm, w, h, Math.max(1, big * 0.0025));
+    const dm = dateMask(o.dateText, w, h, big, DY, FH), blurred = blur(dm, w, h, Math.max(0.5, big * 0.00035)), glow = blur(dm, w, h, Math.max(1, big * 0.0025));
     // projected through the film base from the back, so it reaches the red layer first: orange-red, soft-edged, with a faint glow
     for (let i = 0; i < N; i++) { const v = 1.1 * blurred[i] + 0.3 * glow[i]; if (v > 0) { R[i] += v; G[i] += v * 0.14; B[i] += v * 0.01; } }
   }
@@ -331,7 +333,11 @@ function develop(rgba, w, h, bodyKey, stockKey, opts) {
   const [hs, hsig, hcol] = cam.halation;
   if (hs > 0) {
     const src = new Float32Array(N);
-    for (let i = 0; i < N; i++) { const v = Math.max(R[i], 0.85 * G[i], 0.7 * B[i]) - 0.9; src[i] = v > 0 ? v : 0; }   // a red-only neon halates too
+    // Films with an anti-halation layer (all but CineStill, whose remjet is removed) only halate round real light sources
+    // and blown speculars, not round white clothes or skies: their source starts higher (22 Dec 2026 review: Portra, Ektar and
+    // UltraMax glowed 9 to 13 levels warm next to plain white).
+    const thr = hs >= 1 ? 0.9 : 1.6;
+    for (let i = 0; i < N; i++) { const v = Math.max(R[i], 0.85 * G[i], 0.7 * B[i]) - thr; src[i] = v > 0 ? v : 0; }   // a red-only neon halates too
     const halo = blur(src, w, h, hsig * 36000 * pxum);   // sigma in microns on the film (0.004 x 36 mm = 144 um), so 6x6 halates tighter than 35mm
     for (let i = 0; i < N; i++) { const v = hs * halo[i]; R[i] += v * hcol[0]; G[i] += v * hcol[1]; B[i] += v * hcol[2]; }
   }
@@ -351,7 +357,7 @@ function develop(rgba, w, h, bodyKey, stockKey, opts) {
   const GK = 5.0;
   // 5c. grain fields, generated here and applied in density space inside the film loop below.
   // C-41 layer order: blue (yellow dye) is the fastest, coarsest layer; red the finest.
-  const gr = Object.assign({}, cam.grain), rnd = rng(o.seed || 1);
+  const gr = Object.assign({}, cam.grain), rnd = rng(o.grainSeed || o.seed || 1);   // each band gets its own grain seed, so no grain pattern repeats
   // camera exposure (on the negative, before the lab) and expired film; see the display-space step after the scan tone
   const ce = Math.max(-2, Math.min(3, +o.camEv || 0)), ex = Math.max(0, Math.min(3, Math.round(+o.expired || 0)));
   if (!cam.reversal) gr.amp *= ce > 0 ? Math.max(0.75, 1 - 0.08 * ce) : Math.pow(2, -0.45 * ce);   // over: denser negative, finer-looking grain; under: the lab gains up a thin negative
@@ -369,7 +375,14 @@ function develop(rgba, w, h, bodyKey, stockKey, opts) {
     const n = new Float32Array(N); for (let i = 0; i < N; i++) n[i] = rnd(); const f = normStd(gauss(n, w, h, sLow));
     if (amp !== 1) for (let i = 0; i < N; i++) f[i] *= amp; return f; };
   const GD = 0.31;   // display-space grain scale: keeps mid-tone grain where it was (it matched a real Portra 400 scan)
-  const CH_AMP = [0.85, 1.0, 1.30], CH_SIG = [1.0, 1.0, 1.25], gnoise = [];
+  // Colour in grain: the three dye layers' grain is mostly shared (it follows the same silver), so a scan's colour speckle
+  // is a fraction of its brightness speckle (0.13 to 0.3 on the real scans measured 21 Dec 2026). CHROMA_K scales each
+  // stock's chroma share to land there.
+  const CHROMA_K = 0.42, CH_AMP = [0.93, 1.0, 1.12], CH_SIG = [1.0, 1.0, 1.25], gnoise = [];
+  if (!cam.mono) { // keep the brightness grain where it was calibrated: less colour noise must not mean more luminance noise
+    const lum = (k, a) => Math.sqrt((LR * a[0] + LG * a[1] + LB * a[2]) ** 2 * (1 - k) ** 2 + ((LR * a[0]) ** 2 + (LG * a[1]) ** 2 + (LB * a[2]) ** 2) * k * k);
+    gr.amp *= lum(gr.chroma, [0.85, 1.0, 1.30]) / lum(gr.chroma * CHROMA_K, CH_AMP);
+  }
   { const base = field(sigRef); let c2 = field(sigRef * 2.5);
     // the fine + coarse mix is normalised by its own std at 4032 px; at smaller sizes by the same ratio, so its amplitude drop survives
     const k0 = 1 / Math.sqrt(1 + gr.coarse * gr.coarse);
@@ -377,21 +390,28 @@ function develop(rgba, w, h, bodyKey, stockKey, opts) {
     c2 = null;
     if (D === 1) normStd(base); else for (let i = 0; i < N; i++) base[i] *= k0;
     if (cam.mono) gnoise.push(base, base, base);
-    else for (let c = 0; c < 3; c++) { const f = field(sigRef * CH_SIG[c]), n = new Float32Array(N), ca = CH_AMP[c]; for (let i = 0; i < N; i++) n[i] = ((1 - gr.chroma) * base[i] + gr.chroma * f[i]) * ca; gnoise.push(n); } }
+    else for (let c = 0; c < 3; c++) { const f = field(sigRef * CH_SIG[c]), n = new Float32Array(N), ca = CH_AMP[c]; for (let i = 0; i < N; i++) n[i] = ((1 - gr.chroma * CHROMA_K) * base[i] + gr.chroma * CHROMA_K * f[i]) * ca; gnoise.push(n); } }
   // 6. film response, 7. hue signature (OKLCh): per-pixel stages shared with metering and LUT export
   const film = makeFilm(cam, push), tone = scanTone(scan), px = new Float64Array(3);
+  // The film response, hue signature and lab scan are per pixel and depend only on the pixel's own exposure, so a
+  // large frame reads them from a table baked for this look (log-spaced, trilinear) instead of running them per pixel.
+  const colour = colourOf(film, tone, N, o.colourPath);
   // 8. lab exposure: a lab sets print/scan density per frame, so the photo keeps its own brightness and the stock
   // changes tone and colour. Metered on a grid of the exposed frame against the source photo's own median.
-  if (o.auto) {
-    const step = Math.max(1, Math.floor(Math.sqrt(N / 20000))), idx = [], tgt = [];
+  if (o.auto && Number.isFinite(o.labEv)) { // a band: the whole frame's lab exposure was metered once, on a small copy
+    const fA = Math.pow(2, o.labEv); log.lab_ev = o.labEv; for (let i = 0; i < N; i++) { R[i] *= fA; G[i] *= fA; B[i] *= fA; }
+  } else if (o.auto) {
+    const step = Math.max(1, Math.floor(Math.sqrt(N / 16384))), idx = [], tgt = [];
     for (let y = 0; y < h; y += step) for (let x = 0; x < w; x += step) { const i = y * w + x; idx.push(i); tgt.push(l2s(S2L[rgba[i * 4]] * LR + S2L[rgba[i * 4 + 1]] * LG + S2L[rgba[i * 4 + 2]] * LB)); }
     const want = median(tgt) + 0.04 * Math.max(0, cam.exposure_ev);   // stocks shot over (Portra, Pro 400H) keep a slightly airier print
-    const meter = (f) => { const v = new Float64Array(idx.length); for (let k = 0; k < idx.length; k++) { const i = idx[k]; px[0] = R[i] * f; px[1] = G[i] * f; px[2] = B[i] * f; film.a(px); film.b(px); tone(px); v[k] = px[0] * LR + px[1] * LG + px[2] * LB; } return median(v); };
+    // metering reads a coarse 24^3 table (13,824 film evaluations) instead of running the film 18 times per sample point
+    const mc = N >= LUT_MIN ? colour : colourOf(film, tone, N, 'lut', 24);
+    const meter = (f) => { const v = new Float64Array(idx.length); for (let k = 0; k < idx.length; k++) { const i = idx[k]; mc(R[i] * f, G[i] * f, B[i] * f, px); v[k] = px[0] * LR + px[1] * LG + px[2] * LB; } return median(v); };
     const strength = cam.reversal ? 0.25 : cam.fixed_exposure || cam.flash === 'always' ? 0.5 : 1;   // a slide is the final picture: a lab can only nudge its scan   // disposables and direct flash keep part of their exposure character
     let lo2 = -2.5, hi2 = 3.5;
     for (let it = 0; it < 18; it++) { const m = (lo2 + hi2) / 2; if (meter(Math.pow(2, m)) < want) lo2 = m; else hi2 = m; }
     const evA = strength * (lo2 + hi2) / 2 + (Number.isFinite(o.trim) ? o.trim : 0), fA = Math.pow(2, evA);
-    log.lab_ev = +evA.toFixed(2);
+    log.lab_ev = +evA.toFixed(2); log.labEvExact = evA;
     for (let i = 0; i < N; i++) { R[i] *= fA; G[i] *= fA; B[i] *= fA; }
   }
   if (cam.reversal && ce) { const f = Math.pow(2, ce); for (let i = 0; i < N; i++) { R[i] *= f; G[i] *= f; B[i] *= f; } log.cam_ev = ce; }   // a slide keeps its exposure: over blows the highlights, under goes dark
@@ -401,9 +421,7 @@ function develop(rgba, w, h, bodyKey, stockKey, opts) {
   // under loses shadow detail, highlights lean red and shadows go cold.
   const disp = makeDisp(cam, stockKey || body.stock, ce, ex);
   for (let i = 0; i < N; i++) {
-    px[0] = R[i]; px[1] = G[i]; px[2] = B[i]; film.a(px);
-    let r = px[0], g = px[1], b = px[2];
-    px[0] = r; px[1] = g; px[2] = b; film.b(px); tone(px); if (disp) disp(px);
+    colour(R[i], G[i], B[i], px); if (disp) disp(px);
     { // grain on the scanned print, in display values. Real scans keep grain in the shadows (measured on a CineStill 800T
       // night sky: about 0.4x the mid-tone grain) and in light greys, thinning only in the last highlights and blacks.
       const Yd = px[0] * LR + px[1] * LG + px[2] * LB;
@@ -460,11 +478,17 @@ function makeFilm(cam, push) {
   const XT = 0.03;   // spectral crosstalk: each layer also sees ~3% of the other two, so narrow-band emitters roll off instead of clipping pure
   const curve = (v, c) => { const sc = Math.log2((v < 1e-5 ? 1e-5 : v) / 0.18) - mid[c]; const k = sc < 0 ? klo : khi; return lo[c] + (hi[c] - lo[c]) / (1 + Math.exp(-k * sc * 1.6)); };
   const cl = (v) => v < 0 ? 0 : v > 1 ? 1 : v;
-  const a = (p) => {
+  // pre(): the linear part (crosstalk, saturation or the mono mix); post(): the curve onwards. Split so the colour
+  // table can be indexed after pre(), where the curve's own floor at 1e-5 is the table's edge, not a fold inside it.
+  const pre = (p) => {
     let r = p[0], g = p[1], b = p[2];
     { const r0 = r, g0 = g, b0 = b; r = (1 - 2 * XT) * r0 + XT * (g0 + b0); g = (1 - 2 * XT) * g0 + XT * (r0 + b0); b = (1 - 2 * XT) * b0 + XT * (r0 + g0); }
     if (mono) { r = g = b = r * mono[0] + g * mono[1] + b * mono[2]; }
     else { const Y = r * LR + g * LG + b * LB; r = Y + (r - Y) * sat; g = Y + (g - Y) * sat; b = Y + (b - Y) * sat; }
+    p[0] = r; p[1] = g; p[2] = b;
+  };
+  const post = (p) => {
+    let r = p[0], g = p[1], b = p[2];
     r = s2l(cl(curve(r, 0))); g = s2l(cl(curve(g, 1))); b = s2l(cl(curve(b, 2)));
     if (hues.length) {
       let l1 = M1[0][0] * r + M1[0][1] * g + M1[0][2] * b, m1 = M1[1][0] * r + M1[1][1] * g + M1[1][2] * b, s1 = M1[2][0] * r + M1[2][1] * g + M1[2][2] * b;
@@ -487,6 +511,7 @@ function makeFilm(cam, push) {
     }
     p[0] = r; p[1] = g; p[2] = b;
   };
+  const a = (p) => { pre(p); post(p); };
   const b = (p) => {
     let r = l2s(p[0]), g = l2s(p[1]), bl = l2s(p[2]);
     if (hd) { // dye density saturates: highlights lose chroma on the shoulder
@@ -495,7 +520,7 @@ function makeFilm(cam, push) {
     }
     p[0] = r; p[1] = g; p[2] = bl;
   };
-  return { a, b };
+  return { a, b, pre, post };
 }
 // 9. lab scan rendition (display-referred, per pixel; the scanner's sharpening is spatial and stays in develop)
 function scanTone(scan) {
@@ -508,6 +533,32 @@ function scanTone(scan) {
     r = Y + (r - Y) * scan.sat; g = Y + (g - Y) * scan.sat; b = Y + (b - Y) * scan.sat;
     r *= 1 + (wr - 1) * mw; g *= 1 + (wg - 1) * mw; b *= 1 + (wb - 1) * mw;
     p[0] = sc(r); p[1] = sc(g); p[2] = sc(b);
+  };
+}
+// colourOf(film, tone, N): film.a, film.b and the scan tone as one function of a pixel's linear exposure.
+// Below LUT_MIN pixels it runs them directly (baking would cost more than it saves); above, it bakes a 64^3 table
+// over log2 exposure from 1e-5 (the curve's own floor) to 128 and reads it tetrahedrally. On a 1200 px portrait
+// (22 Dec 2026) the table was within 0.15 levels of the direct path on average, with 0.04% of pixels more than 4 levels
+// off (saturated yellows, blue channel); verify-film.js checks this on every run.
+const LUT_N = 64, LUT_LO = Math.log2(1e-5), LUT_HI = 7, LUT_MIN = 500000;
+function colourOf(film, tone, N, force, size) {
+  const direct = (r, g, b, p) => { p[0] = r; p[1] = g; p[2] = b; film.a(p); film.b(p); tone(p); };
+  if (force === 'direct' || (force !== 'lut' && N < LUT_MIN)) return direct;
+  const after = (r, g, b, p) => { p[0] = r; p[1] = g; p[2] = b; film.post(p); film.b(p); tone(p); };   // what the table holds
+  const n = size || LUT_N, t = new Float32Array(n * n * n * 3), q = new Float64Array(3), st = (LUT_HI - LUT_LO) / (n - 1), ax = new Float64Array(n);
+  for (let k = 0; k < n; k++) ax[k] = Math.pow(2, LUT_LO + k * st);
+  for (let bi = 0, o = 0; bi < n; bi++) for (let gi = 0; gi < n; gi++) for (let ri = 0; ri < n; ri++, o += 3) { after(ax[ri], ax[gi], ax[bi], q); t[o] = q[0]; t[o + 1] = q[1]; t[o + 2] = q[2]; }
+  const inv = 1 / st, top = n - 1 - 1e-9, n2 = n * n;
+  const pos = (v) => { let u = (Math.log2(v > 1e-5 ? v : 1e-5) - LUT_LO) * inv; return u < 0 ? 0 : u > top ? top : u; };
+  return (r, g, b, p) => {
+    p[0] = r; p[1] = g; p[2] = b; film.pre(p);
+    const ur = pos(p[0]), ug = pos(p[1]), ub = pos(p[2]), r0 = ur | 0, g0 = ug | 0, b0 = ub | 0, fr = ur - r0, fg = ug - g0, fb = ub - b0;
+    const o000 = ((b0 * n2) + g0 * n + r0) * 3, o100 = o000 + 3, o010 = o000 + n * 3, o110 = o010 + 3, o001 = o000 + n2 * 3, o101 = o001 + 3, o011 = o001 + n * 3, o111 = o011 + 3;
+    // tetrahedral interpolation: lower error than trilinear on colour tables, exact on the neutral axis
+    let w0, w1, w2, w3, oa, ob;
+    if (fr >= fg) { if (fg >= fb) { oa = o100; ob = o110; w0 = 1 - fr; w1 = fr - fg; w2 = fg - fb; w3 = fb; } else if (fr >= fb) { oa = o100; ob = o101; w0 = 1 - fr; w1 = fr - fb; w2 = fb - fg; w3 = fg; } else { oa = o001; ob = o101; w0 = 1 - fb; w1 = fb - fr; w2 = fr - fg; w3 = fg; } }
+    else { if (fb >= fg) { oa = o001; ob = o011; w0 = 1 - fb; w1 = fb - fg; w2 = fg - fr; w3 = fr; } else if (fb >= fr) { oa = o010; ob = o011; w0 = 1 - fg; w1 = fg - fb; w2 = fb - fr; w3 = fr; } else { oa = o010; ob = o110; w0 = 1 - fg; w1 = fg - fr; w2 = fr - fb; w3 = fb; } }
+    for (let c = 0; c < 3; c++) p[c] = w0 * t[o000 + c] + w1 * t[oa + c] + w2 * t[ob + c] + w3 * t[o111 + c];
   };
 }
 function median(a) { const s = Float64Array.from(a).sort(); return s.length ? s[s.length >> 1] : 0; }
@@ -550,6 +601,6 @@ function frame32(ww, hh, a) {
   return { w: tw, h: th, ox: Math.floor((ww - tw) / 2), oy: Math.floor((hh - th) / 2) };
 }
 
-const api = { BODIES, STOCKS, SCANNERS, develop, lut, frame32, frameFor, crc32 };
+const api = { BODIES, STOCKS, SCANNERS, develop, lut, frame32, frameFor, crc32, _colourOf: colourOf, _makeFilm: makeFilm, _scanTone: scanTone };
 if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.FilmEngine = api;
 })(typeof self !== 'undefined' ? self : this);

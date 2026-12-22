@@ -1,0 +1,30 @@
+# Film Lab: the film-accuracy tests and the flow test with budgets run on every push and pull request that touches it.
+# A push to main is live on GitHub Pages at once, so check this run before pushing to main, or push to a branch first.
+name: Film Lab tests
+on:
+  push:
+    paths: ['film-lab/**', '.github/workflows/film-lab.yml']
+  pull_request:
+    paths: ['film-lab/**', '.github/workflows/film-lab.yml']
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Film accuracy (every film, curves, grain, halation, colour table)
+        run: node film-lab/verify-film.js "$RUNNER_TEMP/verify-out"
+      - name: Install Playwright and Chromium
+        run: |
+          npm install --no-save --prefix "$RUNNER_TEMP/pw" playwright@1.49.1
+          "$RUNNER_TEMP/pw/node_modules/.bin/playwright" install --with-deps chromium
+      - name: Flow test at phone and desktop width
+        run: |
+          python3 -m http.server 8765 --bind 127.0.0.1 &
+          sleep 1
+          PLAYWRIGHT_PATH="$RUNNER_TEMP/pw/node_modules/playwright" node film-lab/tests/flow.mjs http://127.0.0.1:8765/film-lab/

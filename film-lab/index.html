@@ -14,9 +14,16 @@
 <meta name="apple-mobile-web-app-title" content="Film Lab">
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;600;800&family=Archivo+Narrow:wght@500;700&display=swap" rel="stylesheet">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self'; worker-src 'self'; connect-src 'self' blob: data:; base-uri 'none'; form-action 'none'; object-src 'none'">
+<link rel="preload" href="fonts/Archivo-latin.woff2" as="font" type="font/woff2" crossorigin>
 <style>
+/* fonts are served from this site, so no other server sees a visit */
+@font-face{font-family:'Archivo';font-style:normal;font-weight:400;font-display:swap;src:url(fonts/Archivo-latin.woff2) format('woff2');unicode-range:U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD}
+@font-face{font-family:'Archivo';font-style:normal;font-weight:600;font-display:swap;src:url(fonts/Archivo-latin.woff2) format('woff2');unicode-range:U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD}
+@font-face{font-family:'Archivo';font-style:normal;font-weight:800;font-display:swap;src:url(fonts/Archivo-latin.woff2) format('woff2');unicode-range:U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD}
+@font-face{font-family:'Archivo Narrow';font-style:normal;font-weight:500;font-display:swap;src:url(fonts/ArchivoNarrow-latin.woff2) format('woff2');unicode-range:U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD}
+@font-face{font-family:'Archivo Narrow';font-style:normal;font-weight:700;font-display:swap;src:url(fonts/ArchivoNarrow-latin.woff2) format('woff2');unicode-range:U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD}
+
 /* Feeling: darkroom, tactile, unhurried; the photo is the only bright thing.
    Job: get a set of photos into one film look and into Photos or Instagram.
    Signature: the film strip of your own photo in every stock, edge-printed like a negative. */
@@ -50,7 +57,10 @@ body[data-step=edit] .edit{display:grid}
 .drop:focus-within{outline:2px solid var(--edge);outline-offset:3px}
 .drop.drag{border-color:var(--edge);background-color:#24211e}
 #pick{position:absolute;inset:0;opacity:0;width:100%;height:100%;cursor:pointer}
-.start .counts{margin:18px 0 0;color:var(--mute);font:500 13px 'Archivo Narrow',sans-serif;letter-spacing:.04em;text-transform:uppercase}
+.start .counts{margin:18px 0 0;color:var(--mute);font:500 14px 'Archivo Narrow',sans-serif}
+.start .msg{margin:14px 0 0;color:var(--ink);font-size:15px;max-width:44ch}
+.start .msg:empty{display:none}
+.start .msg b{color:var(--safe)}
 
 /* editor: phone first, the photo takes what's left after the bars */
 .edit{height:100dvh;grid-template-rows:auto auto minmax(0,1fr) auto auto;grid-template-columns:minmax(0,1fr);padding:var(--sa-t) 0 0}
@@ -82,7 +92,7 @@ body[data-step=edit] .edit{display:grid}
 @keyframes p{to{opacity:.25}}
 .panel{background:var(--panel);height:clamp(184px,34dvh,300px);overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;padding:8px 0 4px}   /* the same height in every tool, so the photo never moves or resizes when you switch tools */
 .row{padding:0 14px 6px}
-.row h2{margin:0;font:600 11px 'Archivo Narrow',sans-serif;letter-spacing:.06em;text-transform:uppercase;color:var(--mute)}
+.row h2{margin:0;font:600 13px 'Archivo Narrow',sans-serif;color:var(--mute)}
 .opts{display:flex;gap:2px 4px;overflow-x:auto;scrollbar-width:none;margin:0 -14px;padding:0 6px}
 .opts::-webkit-scrollbar{display:none}
 .opt{all:unset;box-sizing:border-box;cursor:pointer;flex:none;min-height:44px;min-width:44px;padding:0 8px;display:flex;flex-direction:column;justify-content:center;text-align:center;color:var(--mute);font-size:15px;white-space:nowrap;position:relative;touch-action:manipulation}   /* every option is at least 44 x 44 */
@@ -96,7 +106,9 @@ body[data-step=edit] .edit{display:grid}
 .frame .pic{--h:51px;display:block;height:var(--h);background:#1d1b19;overflow:hidden}
 .frame .pic img{width:100%;height:100%;object-fit:cover;display:block}
 .frame .pic[style]{width:calc(var(--h) * var(--ar));margin:0 auto}
-.frame b{display:block;font:700 10px 'Archivo Narrow',sans-serif;letter-spacing:.05em;color:var(--edge);padding:4px 3px 5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-transform:uppercase}
+.frame b{display:block;font:700 10px/1.15 'Archivo Narrow',sans-serif;letter-spacing:.03em;color:var(--edge);padding:4px 3px 5px;min-height:31px;overflow-wrap:anywhere;text-transform:uppercase}
+.frame.cam b{text-transform:none;letter-spacing:0;font-size:11px;color:var(--ink)}
+.frame.cam small{display:block;font:500 10px 'Archivo Narrow',sans-serif;color:var(--mute);padding:0 3px 5px;margin-top:-4px}
 .frame.look b{color:var(--ink)}
 .frame b{position:relative}
 .frame[aria-pressed=true] b{color:var(--ink)}
@@ -106,7 +118,7 @@ body[data-step=edit] .edit{display:grid}
 .slide{display:flex;align-items:center;gap:12px;padding:2px 14px 0}
 .slide label{font-size:13px;color:var(--mute);flex:none;width:92px}
 .slide output{font-size:13px;width:42px;text-align:right;font-variant-numeric:tabular-nums}
-input[type=range]{flex:1;-webkit-appearance:none;appearance:none;background:transparent;height:44px;margin:0;touch-action:none;cursor:pointer;--p:50%}
+input[type=range]{flex:1;-webkit-appearance:none;appearance:none;background:transparent;height:44px;margin:0;touch-action:pan-y;cursor:pointer;--p:50%}   /* a vertical swipe still scrolls the panel */
 input[type=range]::-webkit-slider-runnable-track{height:3px;background:linear-gradient(90deg,var(--ink) var(--p),#3a3632 var(--p))}
 input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:26px;height:26px;margin-top:-11.5px;border-radius:50%;background:var(--ink);box-shadow:0 1px 5px #000}
 input[type=range]::-moz-range-track{height:3px;background:linear-gradient(90deg,var(--ink) var(--p),#3a3632 var(--p))}
@@ -158,6 +170,7 @@ input[type=range]:focus-visible{outline:2px solid var(--edge);outline-offset:2px
   <label class="drop"><input id="pick" type="file" accept="image/*" multiple>
     <b>Choose photos</b><span>One or a whole shoot</span></label>
   <p class="counts" id="counts"></p>
+  <p class="msg" id="msg" role="status" aria-live="polite"></p>
 </section>
 
 <section class="edit" aria-label="Editor">
@@ -173,8 +186,8 @@ input[type=range]:focus-visible{outline:2px solid var(--edge);outline-offset:2px
   </header>
   <div class="shots" id="shots" hidden></div>
   <figure class="stage" id="stage">
-    <img id="after" alt="Your photo in the chosen camera and film">
-    <img id="before" alt="Original photo">
+    <img id="after" alt="">
+    <img id="before" alt="">
     <span class="line"></span><span class="tag l">Original</span><span class="tag r" id="tagR"></span>
     <figcaption class="cap" id="cap">Developing…</figcaption>
   </figure>
@@ -194,7 +207,8 @@ input[type=range]:focus-visible{outline:2px solid var(--edge);outline-offset:2px
   </div>
 </div>
 
-<script src="film-engine.js?v=20261221k"></script>
-<script src="editor.js?v=20261221k"></script>
+<!-- the version below is the only one: editor.js passes it on to the worker, and the worker to the engine -->
+<script src="film-engine.js?v=20261223a"></script>
+<script src="editor.js?v=20261223a"></script>
 </body>
 </html>

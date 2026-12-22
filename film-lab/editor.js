@@ -1,5 +1,6 @@
 {
 const E = FilmEngine, BODIES = E.BODIES, STOCKS = E.STOCKS;
+const VER = (document.currentScript && new URL(document.currentScript.src).search) || '';   // ?v=... from index.html
 const MAX_EDGE = 4032;            // iPhone 12MP width; Safari caps a canvas at 16.7MP
 const $ = (s) => document.querySelector(s);
 const isTouch = matchMedia('(pointer: coarse)').matches;
@@ -23,7 +24,7 @@ const CANCELLED = 'cancelled';
 class Lane {
   constructor() { this.jid = 0; this.start(); }
   start() {
-    this.w = new Worker('worker.js?v=20261221k'); this.jobs = new Map();
+    this.w = new Worker('worker.js' + VER); this.jobs = new Map();
     this.w.onmessage = (e) => { const j = this.jobs.get(e.data.id); if (!j) return; this.jobs.delete(e.data.id); e.data.error ? j.no(new Error(e.data.error)) : j.ok(e.data); };
     // the developer crashed (most often a full-size photo running out of memory): fail what it held, start a fresh one
     this.w.onerror = (e) => { e.preventDefault && e.preventDefault(); const err = new Error(e.message || 'the developer stopped'); this.fail(err); this.w.terminate(); this.start(); };
@@ -41,14 +42,14 @@ const cancelled = (err) => err && err.message === CANCELLED;
 
 // ---- JPEG metadata: EXIF exposure (FunSaver's fixed shutter), the EXIF block to keep, P3 profile
 function readMeta(buf) {
-  const v = new DataView(buf), m = { ev100: null, app1: null, p3: false, icc: [] };
+  const v = new DataView(buf), m = { ev100: null, app1: null, p3: false, icc: [], taken: null };
   if (v.byteLength < 4 || v.getUint16(0) !== 0xFFD8) return m;
   let p = 2;
   while (p + 4 < v.byteLength) {
     if (v.getUint8(p) !== 0xFF) break;
     const mk = v.getUint8(p + 1), len = v.getUint16(p + 2);
     if (mk === 0xDA) break;
-    if (mk === 0xE1 && v.getUint32(p + 4) === 0x45786966 && !m.app1) { m.app1 = new Uint8Array(buf.slice(p, p + 2 + len)); m.ev100 = exifEv(v, p + 10); }
+    if (mk === 0xE1 && v.getUint32(p + 4) === 0x45786966 && !m.app1) { m.app1 = new Uint8Array(buf.slice(p, p + 2 + len)); m.ev100 = exifEv(v, p + 10); m.taken = exifTaken(v, p + 10); }
     if (mk === 0xE2) { const s = new Uint8Array(buf, p + 4, len - 2); m.p3 = m.p3 || hasP3(s); if (String.fromCharCode(...s.subarray(0, 11)) === 'ICC_PROFILE') m.icc.push(new Uint8Array(buf.slice(p, p + 2 + len))); }
     p += 2 + len;
   }
@@ -65,6 +66,48 @@ function exifEv(v, t) {
     return Math.log2(Nf * Nf / T) - Math.log2(iso / 100);
   } catch { return null; }
 }
+// the date the photo was taken (DateTimeOriginal, else DateTime), as local time in ms; null when the file has none
+function exifTaken(v, t) {
+  try {
+    const le = v.getUint16(t) === 0x4949, u16 = (o) => v.getUint16(t + o, le), u32 = (o) => v.getUint32(t + o, le);
+    const tags = (ifd) => { const n = u16(ifd), r = {}; for (let i = 0; i < n; i++) { const e = ifd + 2 + i * 12; r[u16(e)] = e; } return r; };
+    const str = (e) => { const o = u32(e + 8); let a = ''; for (let i = 0; i < 19; i++) a += String.fromCharCode(v.getUint8(t + o + i)); return a; };
+    const ifd0 = tags(u32(4)); let s = null;
+    if (ifd0[0x8769]) { const ex = tags(u32(ifd0[0x8769] + 8)); if (ex[0x9003]) s = str(ex[0x9003]); }
+    if (!s && ifd0[0x0132]) s = str(ifd0[0x0132]);
+    const m = s && /^(\d{4}):(\d\d):(\d\d) (\d\d):(\d\d):(\d\d)/.exec(s); if (!m || m[1] === '0000') return null;
+    return new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]).getTime();
+  } catch { return null; }
+}
+// The EXIF block an export keeps: upright (the pixels already are), and without the GPS position or the original's
+// embedded preview picture, which would show the unedited photo in some viewers.
+function exifClean(app1) {
+  const b = app1.slice(), v = new DataView(b.buffer), t = 10, le = v.getUint16(t) === 0x4949;
+  const u16 = (o) => v.getUint16(t + o, le), u32 = (o) => v.getUint32(t + o, le), size = b.length - t;
+  const zero = (o, n) => { if (o >= 0 && o + n <= size) b.fill(0, t + o, t + o + n); };
+  const TS = [0, 1, 1, 2, 4, 8, 1, 1, 2, 4, 8, 4, 8];   // bytes per value by EXIF type
+  try {
+    const ifd = u32(4); let n = u16(ifd);
+    for (let i = 0; i < n; i++) {
+      const e = ifd + 2 + i * 12, tag = u16(e);
+      if (tag === 0x0112) v.setUint16(t + e + 8, 1, le);
+      if (tag === 0x8825) { // GPS: wipe its directory and values, then take the pointer out of IFD0
+        const g = u32(e + 8), gn = u16(g);
+        for (let k = 0; k < gn; k++) { const ge = g + 2 + k * 12, bytes = (TS[u16(ge + 2)] || 1) * u32(ge + 4); if (bytes > 4) zero(u32(ge + 8), bytes); }
+        zero(g, 2 + gn * 12 + 4);
+        b.copyWithin(t + e, t + e + 12, t + ifd + 2 + n * 12 + 4); n--; v.setUint16(t + ifd, n, le); zero(ifd + 2 + n * 12 + 4, 12); i--;
+      }
+    }
+    const nx = ifd + 2 + n * 12, ifd1 = u32(nx);
+    if (ifd1) { // IFD1 holds the embedded preview: wipe the picture and its directory, and end the chain at IFD0
+      const n1 = u16(ifd1); let jo = 0, jl = 0;
+      for (let k = 0; k < n1; k++) { const e = ifd1 + 2 + k * 12, tag = u16(e); if (tag === 0x0201) jo = u32(e + 8); if (tag === 0x0202) jl = u32(e + 8); }
+      if (jo && jl) zero(jo, jl);
+      zero(ifd1, 2 + n1 * 12 + 4); v.setUint32(t + nx, 0, le);
+    }
+  } catch {}
+  return b;
+}
 function exifUpright(app1) {
   const b = app1.slice(), v = new DataView(b.buffer), t = 10, le = v.getUint16(t) === 0x4949;
   try { const ifd = t + v.getUint32(t + 4, le), n = v.getUint16(ifd, le);
@@ -76,12 +119,24 @@ function exifUpright(app1) {
 async function jpeg(canvas, q, i, full) {
   const blob = await new Promise((ok) => canvas.toBlob(ok, 'image/jpeg', q)), m = meta[i];
   if (!blob) throw new Error('the browser could not encode the photo');
-  const parts = []; if (full && m.app1) parts.push(exifUpright(m.app1)); if (m.p3 && m.icc.length) parts.push(...m.icc);
+  const parts = []; if (full && m.app1) parts.push(exifClean(m.app1)); if (m.p3 && m.icc.length) parts.push(...m.icc);
   if (!parts.length) return blob;
-  const j = new Uint8Array(await blob.arrayBuffer());
+  let j = new Uint8Array(await blob.arrayBuffer());
+  if (m.p3 && m.icc.length) j = withoutIcc(j);   // the browser may write its own sRGB profile: a file must carry one profile only
   return new Blob([j.subarray(0, 2), ...parts, j.subarray(2)], { type: 'image/jpeg' });
 }
 
+// remove APP2 ICC_PROFILE segments from a JPEG the browser wrote
+function withoutIcc(j) {
+  const keep = [j.subarray(0, 2)]; let p = 2;
+  while (p + 4 <= j.length && j[p] === 0xFF && j[p + 1] !== 0xDA) {
+    const len = (j[p + 2] << 8) | j[p + 3], seg = j.subarray(p, p + 2 + len);
+    const icc = j[p + 1] === 0xE2 && String.fromCharCode(...j.subarray(p + 4, p + 15)) === 'ICC_PROFILE';
+    if (!icc) keep.push(seg); p += 2 + len;
+  }
+  keep.push(j.subarray(p)); const out = new Uint8Array(keep.reduce((a, x) => a + x.length, 0)); let o = 0; for (const x of keep) { out.set(x, o); o += x.length; }
+  return out;
+}
 // ---- read a photo into the camera's frame at a given size
 // The photo on screen stays decoded, so a tap never decodes the full photo again.
 let curBmp = null, curBmpFor = -1;
@@ -124,7 +179,7 @@ async function frameOf(i, size, s) {
       d = readPixels(small, ox, oy, w, h, w, h, cs); if (small.close) small.close();
       if (flat(d) && d.data[3] === 0) throw new Error('the browser gave back a blank copy of the photo');   // a truly one-colour photo still develops
     }
-    return { pixels: d.data, w, h, opts: { W, H, ox, oy, ev100: meta[i].ev100, p3: meta[i].p3, leak: s.leak === 'on', dateText: s.date === 'on' ? stamp(files[i].lastModified) : null } };
+    return { pixels: d.data, w, h, opts: { W, H, ox, oy, ev100: meta[i].ev100, p3: meta[i].p3, leak: s.leak === 'on', dateText: s.date === 'on' ? stamp(meta[i].taken || files[i].lastModified) : null } };
   } finally { if (!own && bmp.close) bmp.close(); }
 }
 const stamp = (ms) => { const d = new Date(ms); return `'${String(d.getFullYear()).slice(2)}  ${d.getMonth() + 1}  ${d.getDate()}`; };
@@ -270,58 +325,80 @@ const OPTS = {
 const PANELS = { light: ['camEv', 'push', 'expo', 'flash'], lab: ['scanner', 'soft', 'expired'], extras: ['date', 'leak', 'dust'], frame: ['frame', 'border'] };
 $('#tools').innerHTML = TOOLS.map(([k, l]) => `<button class="tool" type="button" role="tab" data-t="${k}" aria-selected="${k === tool}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round">${ICON[k]}</svg>${l}</button>`).join('');
 $('#tools').onclick = (e) => { const b = e.target.closest('.tool'); if (!b) return; tool = b.dataset.t;
-  $('#tools').querySelectorAll('.tool').forEach((x) => x.setAttribute('aria-selected', x === b)); drawPanel(); if (tool === 'film') thumbs(); };
+  $('#tools').querySelectorAll('.tool').forEach((x) => x.setAttribute('aria-selected', x === b)); drawPanel(); };
 const optRow = (key) => { const [label, items, note] = OPTS[key];
   return `<div class="row"><h2>${label}</h2><div class="opts" data-key="${key}">${items.map(([v, l]) => `<button class="opt" type="button" data-v="${v}" aria-pressed="${String(st[key]) === String(v)}">${l}</button>`).join('')}</div></div>${note ? `<p class="note">${note}</p>` : ''}`; };
 // Sliders: on iPhone a range only moves if you catch its small knob, and a tap on the track does nothing.
 // Here a touch anywhere on the slider jumps the knob there and drags it, and the filled part of the track follows.
 const fill = (r) => r.style.setProperty('--p', ((r.value - r.min) / (r.max - r.min) * 100) + '%');
-function touchRange(r) {
+function touchRange(r, before) {
   fill(r); r.addEventListener('input', () => fill(r));
   const to = (e) => { const b = r.getBoundingClientRect(), k = 13, f = Math.max(0, Math.min(1, (e.clientX - b.left - k) / (b.width - 2 * k)));
     const step = +r.step || 1, v = Math.round((+r.min + f * (r.max - r.min)) / step) * step, nv = String(+v.toFixed(4));
     if (nv !== r.value) { r.value = nv; r.dispatchEvent(new Event('input', { bubbles: true })); } };
-  r.addEventListener('pointerdown', (e) => { if (e.pointerType !== 'touch' && e.pointerType !== 'pen') return; e.preventDefault(); try { r.setPointerCapture(e.pointerId); } catch {} r.dataset.drag = 1; to(e); });
-  r.addEventListener('pointermove', (e) => { if (r.dataset.drag) { e.preventDefault(); to(e); } });
-  const end = () => { if (!r.dataset.drag) return; delete r.dataset.drag; r.dispatchEvent(new Event('change', { bubbles: true })); };
-  r.addEventListener('pointerup', end); r.addEventListener('pointercancel', end);
+  // keyboard and mouse: one undo step per press, taken before the value moves
+  r.addEventListener('pointerdown', (e) => { if (e.pointerType === 'mouse') before(); }, true);
+  r.addEventListener('keydown', () => before(), true);
+  // touch: wait to see which way the finger goes. Up or down scrolls the panel (touch-action: pan-y);
+  // sideways drags the knob, and a tap without moving jumps it there.
+  let d = null;
+  r.addEventListener('pointerdown', (e) => { if (e.pointerType !== 'touch' && e.pointerType !== 'pen') return; d = { x: e.clientX, y: e.clientY, id: e.pointerId, drag: false }; });
+  r.addEventListener('pointermove', (e) => { if (!d || e.pointerId !== d.id) return;
+    if (!d.drag) { const dx = Math.abs(e.clientX - d.x), dy = Math.abs(e.clientY - d.y); if (dy > 8 && dy > dx) { d = null; return; } if (dx < 6) return;
+      d.drag = true; before(); try { r.setPointerCapture(e.pointerId); } catch {} }
+    e.preventDefault(); to(e); });
+  r.addEventListener('pointerup', (e) => { if (!d) return; if (!d.drag) { before(); to(e); } d = null; r.dispatchEvent(new Event('change', { bubbles: true })); });
+  r.addEventListener('pointercancel', () => { if (d && d.drag) r.dispatchEvent(new Event('change', { bubbles: true })); d = null; });
+  r.addEventListener('click', (e) => { if (e.pointerType === 'touch') e.preventDefault(); });
 }
 const slider = (id, label, min, max, step, val, fmt) => `<div class="slide"><label for="${id}">${label}</label><input id="${id}" type="range" min="${min}" max="${max}" step="${step}" value="${val}"><output for="${id}">${fmt(val)}</output></div>`;
 const fmtEv = (v) => (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(+v).toFixed(1);
+let panelFor = null;
 function drawPanel() {
   const p = $('#panel'); let h = '';
-  if (tool === 'camera') h = `<div class="row"><h2>Camera</h2><div class="opts" data-key="body">${Object.entries(BODIES).map(([k, b]) => `<button class="opt cam" type="button" data-v="${k}" aria-pressed="${k === st.body}">${b.name}<small>${b.kind}</small></button>`).join('')}</div></div><p class="note">Film shows only what this camera can load.</p>`;
+  const same = panelFor === tool, top = p.scrollTop, lefts = same ? [...p.querySelectorAll('.opts,.strip')].map((x) => x.scrollLeft) : null; panelFor = tool;
+  if (tool === 'camera') h = `<div class="strip" id="strip"></div><p class="note">Your photo through each camera, with the film it would usually carry. Film then shows only what this camera can load.</p>`;
   else if (tool === 'film') h = `<div class="strip" id="strip"></div>${slider('strength', 'Strength', 0, 100, 1, st.strength, (v) => v)}`;
   else h = PANELS[tool].map(optRow).join('') + (tool === 'light' ? slider('trim', files.length > 1 ? 'This photo' : 'Brightness', -1, 1, 0.1, trims[cur] || 0, fmtEv) : '');
-  p.innerHTML = h; p.scrollTop = 0;
-  p.querySelectorAll('input[type=range]').forEach(touchRange);
-  if (tool === 'film') { drawStrip(); const r = $('#strength'); r.onpointerdown = r.onkeydown = () => { if (!r.dataset.held) { remember(); r.dataset.held = 1; } };
-    r.oninput = () => { st.strength = +r.value; r.nextElementSibling.textContent = r.value; showMix(); }; r.onchange = () => { delete r.dataset.held; save(); syncTop(); }; }
-  if (tool === 'light') { const r = $('#trim'); r.onpointerdown = r.onkeydown = () => { if (!r.dataset.held) { remember(); r.dataset.held = 1; } };
-    r.oninput = () => { r.nextElementSibling.textContent = fmtEv(r.value); }; r.onchange = () => { delete r.dataset.held; trims[cur] = +r.value; preview(); }; }
-  const on = p.querySelector('[aria-pressed=true]'); if (on && on.closest('.opts')) on.closest('.opts').scrollLeft = Math.max(0, on.offsetLeft - 40);
+  p.innerHTML = h;
+  // a slider takes one undo step per gesture, before its value moves
+  const held = (r) => () => { if (!r.dataset.held) { remember(); r.dataset.held = 1; } };
+  p.querySelectorAll('input[type=range]').forEach((r) => touchRange(r, held(r)));
+  if (tool === 'film' || tool === 'camera') thumbs();
+  if (tool === 'film') { const r = $('#strength');
+    r.oninput = () => { st.strength = +r.value; r.nextElementSibling.textContent = r.value; showMix(); }; r.onchange = () => { delete r.dataset.held; save(); syncTop(); thumbs(); }; }
+  if (tool === 'light') { const r = $('#trim');
+    r.oninput = () => { r.nextElementSibling.textContent = fmtEv(r.value); }; r.onchange = () => { delete r.dataset.held; trims[cur] = +r.value; keepTrims(); preview(); }; }
+  if (same) { p.scrollTop = top; p.querySelectorAll('.opts,.strip').forEach((x, k) => { if (lefts[k] != null) x.scrollLeft = lefts[k]; }); }   // a tap keeps your place
+  else { p.scrollTop = 0; const on = p.querySelector('.opts [aria-pressed=true]'); if (on) on.closest('.opts').scrollLeft = Math.max(0, on.offsetLeft - 40); }
 }
 $('#panel').addEventListener('click', (e) => {
   const o = e.target.closest('.opt'); if (o) return set(o.parentElement.dataset.key, o.dataset.v);
   const f = e.target.closest('.frame'); if (!f) return;
+  if (f.dataset.b) return set('body', f.dataset.b);
   if (f.dataset.look) { const l = looks[+f.dataset.look]; if (!l || sameLook(l, st)) return; remember(); const camera = l.body !== st.body; Object.assign(st, lookOf(l)); save(); syncTop(); drawPanel(); preview(); if (camera) thumbs(true); }
   else set('stock', f.dataset.k);
 });
 
 // ---- the film strip: your photo in every film this camera takes, saved looks first.
 // Drawn only when the photo, the camera or a saved look changes, or when you open Film after changing the light or lab.
-const stripItems = () => [...looks.map((l, i) => ({ look: i, s: l, label: 'Look ' + l.n })), ...Object.keys(STOCKS).filter((k) => okStock(st.body, k)).map((k) => ({ k, s: { ...st, stock: k }, label: STOCKS[k].short }))];
+const camStock = (b) => okStock(b, st.stock) ? st.stock : BODIES[b].stock;
+const stripItems = () => tool === 'camera'
+  ? Object.entries(BODIES).map(([b, B]) => ({ b, s: { ...st, body: b, stock: camStock(b) }, label: B.name, sub: B.kind }))
+  : [...looks.map((l, i) => ({ look: i, s: l, label: 'Look ' + l.n })), ...Object.keys(STOCKS).filter((k) => okStock(st.body, k)).map((k) => ({ k, s: { ...st, stock: k }, label: STOCKS[k].short }))];
+const attrOf = (it) => it.b ? `data-b="${it.b}"` : it.look != null ? `data-look="${it.look}"` : `data-k="${it.k}"`;
 const thumbCache = new Map();   // key: photo + settings that change a thumbnail; value: image URL
-const thumbKey = (s) => [files[cur].name, cur, s.body, s.stock, s.scanner, s.push, s.camEv, s.expired, s.expo, s.flash, s.soft, s.strength, trims[cur] || 0].join('|');
+const thumbKey = (s) => [files[cur].name, cur, s.body, s.stock, s.scanner, s.push, s.camEv, s.expired, s.expo, s.flash, s.soft, s.strength, s.leak, s.date, s.frame, trims[cur] || 0].join('|');
 function drawStrip() {
-  const el = $('#strip'); if (!el) return; const ar = BODIES[st.body].aspect, odd = Math.abs(ar - 1.5) > 0.01;   // square and 6x7 frames get their own shape
-  el.innerHTML = stripItems().map((it) => { const url = thumbCache.get(thumbKey(it.s)), on = it.look != null ? sameLook(it.s, st) : it.k === st.stock && !looks.some((l) => sameLook(l, st));
-    return `<button type="button" class="frame${it.look != null ? ' look' : ''}" ${it.look != null ? `data-look="${it.look}"` : `data-k="${it.k}"`} aria-pressed="${on}" aria-label="${it.label}"><span class="pic"${odd ? ` style="--ar:${ar.toFixed(3)}"` : ''}>${url ? `<img src="${url}" alt="">` : '<span class="wait"></span>'}</span><b>${it.label}</b></button>`; }).join('');
-  const on = el.querySelector('[aria-pressed=true]'); if (on) el.scrollLeft = Math.max(0, on.offsetLeft - 60);
+  const el = $('#strip'); if (!el) return; const keep = el.scrollLeft, fresh = el.dataset.for !== tool; el.dataset.for = tool;
+  el.innerHTML = stripItems().map((it) => { const url = thumbCache.get(thumbKey(it.s)), ar = BODIES[it.s.body].aspect, odd = Math.abs(ar - 1.5) > 0.01;   // square and 6x7 frames get their own shape
+    const on = it.b ? it.b === st.body : it.look != null ? sameLook(it.s, st) : it.k === st.stock && !looks.some((l) => sameLook(l, st));
+    return `<button type="button" class="frame${it.look != null ? ' look' : ''}${it.b ? ' cam' : ''}" ${attrOf(it)} aria-pressed="${on}" aria-label="${it.label}"><span class="pic"${odd ? ` style="--ar:${ar.toFixed(3)}"` : ''}>${url ? `<img src="${url}" alt="">` : '<span class="wait"></span>'}</span><b>${it.label}</b>${it.sub ? `<small>${it.sub}</small>` : ''}</button>`; }).join('');
+  const on = el.querySelector('[aria-pressed=true]'); el.scrollLeft = fresh && on ? Math.max(0, on.offsetLeft - 60) : keep;
 }
 let thumbGen = 0;
 async function thumbs(force) {
-  if (!files.length || tool !== 'film') return;
+  if (!files.length || (tool !== 'film' && tool !== 'camera')) return;
   const g = ++thumbGen; if (force) thLane.cancel();
   const todo = stripItems().filter((it) => !thumbCache.has(thumbKey(it.s)));
   if (!todo.length) return drawStrip();
@@ -335,7 +412,7 @@ async function thumbs(force) {
       if (g !== thumbGen) return;
       const c = bordered({ ...r, pixels: mix(r.pixels, orig, it.s.strength) }, 'none', 0, it.s), url = URL.createObjectURL(await jpeg(c, 0.8, cur, false)); free(c);
       thumbCache.set(thumbKey(it.s), url);
-      const el = $('#strip') && $(`#strip [${it.look != null ? `data-look="${it.look}"` : `data-k="${it.k}"`}] .pic`);
+      const el = $('#strip') && $(`#strip [${attrOf(it)}] .pic`);
       if (el) el.innerHTML = `<img src="${url}" alt="">`;
     } catch (err) { if (cancelled(err)) return; }
   }
@@ -356,27 +433,27 @@ async function preview() {
     }
     $('#cap').textContent = caption(s);
   } catch (err) {
-    if (g === prevGen && !cancelled(err)) $('#cap').textContent = 'The preview could not be developed: ' + (err && err.message || err) + '. Tap a film to try again.';
+    if (g === prevGen && !cancelled(err)) $('#cap').textContent = 'This photo could not be developed (' + String(err && err.message || err).replace(/\.+$/, '') + '). Tap a film to try again.';
   } finally { if (g === prevGen) stage.classList.remove('busy'); }
 }
 const caption = (s) => `${BODIES[s.body].name} · ${STOCKS[s.stock].name}${s.push ? ` · ${s.push > 0 ? 'push +' : 'pull −'}${Math.abs(s.push)}` : ''}${s.camEv ? ` · shot ${s.camEv > 0 ? '+' : '−'}${Math.abs(s.camEv)}` : ''}${s.expired ? ` · expired ${s.expired * 10} yrs` : ''}${st.strength < 100 ? ` · ${st.strength}%` : ''}`;
 // draw the last develop with the current strength, and the original at the same crop and border for comparing
 let mixing = null;
 async function showMix(withBefore) {
-  if (!last) return; if (mixing) { mixing.again = true; return; }
-  mixing = {};
+  if (!last) return; if (mixing) { mixing.again = true; mixing.before = mixing.before || withBefore; return; }
+  mixing = { before: withBefore };
   try {
     do {
-      mixing.again = false;
-      const { r, orig, s, i } = last, c = bordered({ ...r, pixels: mix(r.pixels, orig, st.strength) }, s.border, 0, s);
+      mixing.again = false; withBefore = mixing.before; mixing.before = false;
+      const { r, orig, s, i } = last, c = bordered({ ...r, pixels: mix(r.pixels, orig, st.strength) }, s.border, i, s);   // frame number i, as the export uses
       const a = URL.createObjectURL(await jpeg(c, 0.9, i, false)); free(c);
       await load($('#after'), a);
-      if (withBefore) { const b = bordered({ w: r.w, h: r.h, pixels: orig.slice() }, s.border, 0, { ...s, dust: 'off' }); const bu = URL.createObjectURL(await jpeg(b, 0.85, i, false)); free(b); await load($('#before'), bu); withBefore = false; }
+      if (withBefore) { const b = bordered({ w: r.w, h: r.h, pixels: orig.slice() }, s.border, i, { ...s, dust: 'off' }); const bu = URL.createObjectURL(await jpeg(b, 0.85, i, false)); free(b); await load($('#before'), bu); }
       if (!$('#stage').classList.contains('busy')) $('#cap').textContent = caption(s);
     } while (mixing.again);
   } finally { mixing = null; }
 }
-function load(img, url) { return new Promise((ok) => { const old = img.dataset.url; img.onload = img.onerror = () => { if (old) URL.revokeObjectURL(old); ok(); }; img.dataset.url = url; img.src = url; }); }
+function load(img, url) { return new Promise((ok) => { const old = img.dataset.url; img.onload = img.onerror = () => { if (old) URL.revokeObjectURL(old); img.alt = img.id === 'after' ? 'Your photo in the chosen camera and film' : 'Original photo'; ok(); }; img.dataset.url = url; img.src = url; }); }
 
 // ---- compare: hold the photo for the original, or switch on the split line and drag it
 const stage = $('#stage'); let holdT = 0;
@@ -397,21 +474,55 @@ window.addEventListener('keyup', (e) => { if (e.code === 'Space') stage.classLis
 $('#tagR').textContent = 'Film';
 
 // ---- photos: the whole shoot along the top; the look applies to all, brightness can be nudged per photo
-async function loadFiles(list) {
-  const pickd = [...list].filter((f) => f.type.startsWith('image/'));
-  if (!pickd.length) return;
-  files = pickd; cur = 0; curBmpFor = -1; if (curBmp) curBmp.then((b) => b.close && b.close(), () => {}); curBmp = null;
-  trims = files.map(() => 0); past.length = future.length = 0; thumbCache.forEach((u) => URL.revokeObjectURL(u)); thumbCache.clear();
-  meta = await Promise.all(files.map(async (f) => readMeta(await f.arrayBuffer())));
+// Each photo is opened once, small, before the editor shows: that proves it can be read (a HEIC on a computer, a damaged
+// or empty file is named on the start screen instead of opening a black editor) and gives the strip its thumbnails.
+let loadGen = 0;
+const msg = (h) => { $('#msg').innerHTML = h; };
+const escH = (t) => String(t).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+async function loadFiles(list, restored) {
+  const g = ++loadGen, all = [...list].filter((f) => f.type.startsWith('image/') || /\.(jpe?g|png|webp|heic|heif|avif|gif)$/i.test(f.name));
+  const other = [...list].length - all.length;
+  if (!all.length) { msg(other ? `<b>That isn't a photo.</b> Choose JPEG, PNG, WebP or HEIC photos.` : ''); return; }
+  msg(all.length > 1 ? `Opening ${all.length} photos…` : 'Opening your photo…');
+  const opened = await Promise.all(all.map(async (f) => { try { const b = await createImageBitmap(f, { resizeWidth: 120, resizeQuality: 'medium' }); return { f, b }; } catch { return { f, b: null }; } }));
+  if (g !== loadGen) { opened.forEach((o) => o.b && o.b.close && o.b.close()); return; }
+  const ok = opened.filter((o) => o.b), bad = opened.filter((o) => !o.b).map((o) => o.f.name);
+  const heic = bad.some((n) => /\.hei[cf]$/i.test(n));
+  const why = heic ? 'This browser can\'t read HEIC photos. On iPhone, choose them from Photos; on a computer, export them as JPEG first.' : 'The file may be damaged, or isn\'t a photo.';
+  if (!ok.length) { msg(`<b>Couldn't open ${escH(bad.length === 1 ? bad[0] : bad.length + ' photos')}.</b> ${why}`); pick.value = ''; return; }
+  msg(bad.length ? `<b>Left out ${escH(bad.length === 1 ? bad[0] : bad.length + ' photos')}.</b> ${why}` : '');
+  files = ok.map((o) => o.f); cur = 0; curBmpFor = -1; if (curBmp) curBmp.then((b) => b.close && b.close(), () => {}); curBmp = null;
+  trims = (restored && restored.trims && restored.trims.length === files.length) ? restored.trims : files.map(() => 0);
+  past.length = future.length = 0; thumbCache.forEach((u) => URL.revokeObjectURL(u)); thumbCache.clear();
+  meta = await Promise.all(files.map(async (f) => readMeta(await f.slice(0, 262144).arrayBuffer())));   // camera data sits in the first few KB
+  if (g !== loadGen) return;
   document.body.dataset.step = 'edit'; window.scrollTo(0, 0);
+  if (!history.state || history.state.fl !== 'edit') history.pushState({ fl: 'edit' }, '');   // the phone's back swipe returns here, not out of Film Lab
+  $('#after').removeAttribute('src'); $('#before').removeAttribute('src'); last = null;
   $('#shots').hidden = files.length < 2;
   $('#shots').innerHTML = files.length < 2 ? '' : files.map((f, i) => `<button class="shot" type="button" data-i="${i}" aria-current="${i === 0}" aria-label="Photo ${i + 1} of ${files.length}"><small>${i + 1}</small></button>`).join('');
   syncTop(); drawPanel(); preview(); thumbs(true);
-  if (files.length > 1) for (let i = 0; i < files.length; i++) {   // small originals for the batch strip, one at a time
-    try { const b = await createImageBitmap(files[i], { resizeWidth: 120, resizeQuality: 'medium' }), c = document.createElement('canvas'); c.width = b.width; c.height = b.height; c.getContext('2d').drawImage(b, 0, 0); b.close && b.close();
-      const u = URL.createObjectURL(await new Promise((ok) => c.toBlob(ok, 'image/jpeg', 0.7))); free(c); const el = $(`#shots [data-i="${i}"]`); if (el) el.style.backgroundImage = `url(${u})`; } catch {}
+  if (!restored) keepShoot(files);
+  for (let i = 0; i < ok.length; i++) {   // small originals for the batch strip
+    const b = ok[i].b;
+    try { if (files.length > 1 && g === loadGen) { const c = document.createElement('canvas'); c.width = b.width; c.height = b.height; c.getContext('2d').drawImage(b, 0, 0);
+      const u = URL.createObjectURL(await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.7))); free(c); const el = g === loadGen && $(`#shots [data-i="${i}"]`); if (el) el.style.backgroundImage = `url(${u})`; } } catch {}
+    if (b.close) b.close();
   }
 }
+// ---- the shoot survives a refresh: the picked photos are kept in this browser (IndexedDB) until you go back to Photos
+const DB = 'filmlab-shoot';
+function db() { return new Promise((ok, no) => { try { const r = indexedDB.open(DB, 1); r.onupgradeneeded = () => r.result.createObjectStore('s'); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); } catch (e) { no(e); } }); }
+async function keepShoot(list) {
+  try { const total = list.reduce((a, f) => a + f.size, 0); if (total > 400e6) return dropShoot();   // too big to keep: a refresh starts over
+    const d = await db(); const tx = d.transaction('s', 'readwrite'); tx.objectStore('s').put({ files: list, trims: [...trims] }, 'shoot'); d.close(); } catch {}
+}
+async function dropShoot() { try { const d = await db(); d.transaction('s', 'readwrite').objectStore('s').delete('shoot'); d.close(); } catch {} }
+let trimSave = 0;
+function keepTrims() { clearTimeout(trimSave); trimSave = setTimeout(async () => { try { const d = await db(), os = d.transaction('s', 'readwrite').objectStore('s'), r = os.get('shoot');
+  r.onsuccess = () => { if (r.result) os.put({ ...r.result, trims: [...trims] }, 'shoot'); }; } catch {} }, 400); }
+(async () => { try { const d = await db(); const r = d.transaction('s').objectStore('s').get('shoot');
+  r.onsuccess = () => { d.close(); const v = r.result; if (v && v.files && v.files.length && document.body.dataset.step === 'start' && !files.length) loadFiles(v.files, v); }; } catch {} })();
 $('#shots').onclick = (e) => { const b = e.target.closest('.shot'); if (!b || +b.dataset.i === cur) return; cur = +b.dataset.i;
   $('#shots').querySelectorAll('.shot').forEach((x) => x.setAttribute('aria-current', x === b)); if (tool === 'light') drawPanel(); preview(); thumbs(true); };
 const pick = $('#pick');
@@ -420,7 +531,9 @@ const drop = $('.drop');
 ['dragenter', 'dragover'].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add('drag'); }));
 ['dragleave', 'drop'].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.remove('drag'); }));
 drop.addEventListener('drop', (e) => e.dataTransfer?.files && loadFiles(e.dataTransfer.files));
-$('#photos').onclick = () => { pvLane.cancel(); thLane.cancel(); closeExport(); pick.value = ''; document.body.dataset.step = 'start'; };
+function toStart() { loadGen++; pvLane.cancel(); thLane.cancel(); closeExport(); pick.value = ''; document.body.dataset.step = 'start'; files = []; dropShoot(); msg(''); }
+$('#photos').onclick = () => { if (history.state && history.state.fl === 'edit') history.back(); else toStart(); };
+window.addEventListener('popstate', () => { if (document.body.dataset.step === 'edit' && !(history.state && history.state.fl === 'edit')) toStart(); });
 
 // ---- export: one button, sized for where the photos are going. Developing starts as soon as the sheet opens,
 // so Save is ready by the time you've picked; Instagram sizes develop only the pixels Instagram keeps.
@@ -447,6 +560,7 @@ $('#sizes').onclick = (e) => { const b = e.target.closest('.size'); if (!b || b.
 function keepEx() { try { localStorage.setItem('filmlab-export', JSON.stringify(ex)); } catch {} drawSheet(); prepare(); }
 async function prepare() {
   const g = ++exGen, s = { ...st }, n = files.length, full = ex.size === 'full', spec = SIZES[ex.size][1], tw = [...trims];
+  delete $('#saveAll').dataset.retry;
   pool.forEach((l) => l.cancel());
   const want = full ? 1 : Math.max(1, Math.min(n, 3, (navigator.hardwareConcurrency || 2) - 1));   // full size one at a time: a phone has memory for one
   while (pool.length < want) pool.push(new Lane());
@@ -457,7 +571,7 @@ async function prepare() {
   const work = async (lane) => {
     while (next < n) {
       const i = next++;
-      outputs[i] = await developOne(i, lane, s, full, spec, tw[i], notes);
+      outputs[i] = await developOne(i, lane, s, full, spec, tw[i], notes, g);
       if (g !== exGen) return;
       done++; btn.textContent = done < n ? `Developing ${done} of ${n}…` : '';
     }
@@ -467,24 +581,27 @@ async function prepare() {
     if (g !== exGen) return;
     btn.setAttribute('aria-disabled', 'false');
     btn.textContent = n === 1 ? `${saveWord()} to ${isTouch ? 'Photos' : 'this computer'}` : `${saveWord()} ${n} photos to ${isTouch ? 'Photos' : 'this computer'}`;
-    stat.textContent = `Ready in ${((performance.now() - t0) / 1000).toFixed(1)} s${notes.length ? ' · ' + notes[0] : ''}${isTouch ? '. Keeps the original date.' : '.'}`;
+    stat.textContent = `Ready in ${((performance.now() - t0) / 1000).toFixed(1)} s${notes.length ? ' · ' + notes[0] : ''}${isTouch ? '. Keeps the date taken, not the location.' : '. Keeps the date taken, not the location.'}`;
   } catch (err) {
     if (g !== exGen || cancelled(err)) return;
     btn.textContent = 'Try again'; btn.setAttribute('aria-disabled', 'false'); btn.dataset.retry = 1;
     stat.textContent = 'A photo could not be developed: ' + (err && err.message || err);
   }
 }
-async function developOne(i, lane, s, full, box, trim, notes) {
+async function developOne(i, lane, s, full, box, trim, notes, g) {
   let r, orig, edge = MAX_EDGE;
   for (;;) {   // full size first; if the phone runs out of memory, develop that photo smaller and say so
     try {
       const fr = await frameOf(i, full ? { edge } : { box, fill: ex.fit === 'fill' }, s);
+      if (g !== exGen) throw new Error(CANCELLED);   // the size or sheet changed while this photo was being read: don't send it on
+      fr.opts.colourPath = 'direct';   // the saved photo runs the film maths per pixel; only the preview reads the faster colour table
       orig = s.strength < 100 ? fr.pixels.slice() : null; r = await lane.run(fr, s, seedOf(i, s), trim); break;
     } catch (err) {
       if (cancelled(err) || !full || edge <= 2048) throw err;
       edge = edge > 3024 ? 3024 : 2048; notes[0] = 'some photos are smaller: full size ran out of memory';
     }
   }
+  if (g !== exGen) throw new Error(CANCELLED);
   let c = bordered({ ...r, pixels: mix(r.pixels, orig, s.strength) }, s.border, i, s);
   if (box) { // place the frame on an Instagram canvas
     const [TW, TH] = box, o = document.createElement('canvas'); o.width = TW; o.height = TH; const x = o.getContext('2d');

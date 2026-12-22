@@ -1,4 +1,5 @@
-importScripts('film-engine.js?v=20261221k');
+// the engine version comes from this worker's own address (editor.js passes it on), so index.html holds the only copy
+importScripts('film-engine.js' + self.location.search);
 self.onmessage = (e) => {
   const { id, pixels, w, h, body, stock, opts } = e.data;
   try {

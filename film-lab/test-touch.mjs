@@ -64,8 +64,8 @@ for (const [w,h,tag] of [[375,667,'iPhone SE'],[390,844,'iPhone 14'],[430,932,'i
     await p.screenshot({path:`${out}/${tag.replace(/ /g,'')}-${t}.png`});
   }
   // camera row, top bar, photo strip
-  await tapEl('.tool[data-t=camera]'); const cam=await p.$eval('#panel .opts[data-key=body]', r=>[...r.querySelectorAll('.opt')].at(-1).dataset.v);
-  await tapEl(`#panel .opt[data-v="${cam}"]`); if (await p.getAttribute(`#panel .opt[data-v="${cam}"]`,'aria-pressed')!=='true') fails.push(`${tag}: last camera did not take a tap`);
+  await tapEl('.tool[data-t=camera]'); const cam=await p.$eval('#strip', r=>[...r.querySelectorAll('.frame[data-b]')].at(-1).dataset.b);
+  await tapEl(`#strip .frame[data-b="${cam}"]`); await p.waitForTimeout(300); if (await p.getAttribute(`#strip .frame[data-b="${cam}"]`,'aria-pressed')!=='true') fails.push(`${tag}: last camera did not take a tap`);
   await tapEl('#undo'); await tapEl('#star'); if (await p.getAttribute('#star','aria-pressed')!=='true') fails.push(`${tag}: star did not take a tap`);
   await tapEl('#split'); if (await p.getAttribute('#split','aria-pressed')!=='true') fails.push(`${tag}: split did not take a tap`); await tapEl('#split');
   await tapEl('.shot[data-i="1"]'); if (await p.getAttribute('.shot[data-i="1"]','aria-current')!=='true') fails.push(`${tag}: photo 2 did not take a tap`);
