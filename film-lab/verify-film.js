@@ -185,6 +185,17 @@ console.log('\n== 5. every film develops, and the colour table matches the direc
   }
 }
 
+{ // a frame developed in 3 bands by separate workers must match the same frame developed whole (grain off; grain differs by seed only)
+  const W7 = 900, H7 = 1500, sc = chart(W7, H7, (x, y) => [(x * 7 + y * 3) % 256, (x * 3 + y * 5) % 256, (x + y) % 256]), st = 'cinestill800t';
+  const o = { seed: 4, soft: 2, scanner: 'frontier', auto: true, labEv: -0.3, leak: true, dateText: "'19  6  1", W: 2700, H: 4500, ox: 600, oy: 900 };
+  const whole = noGrain(st, () => E.develop(sc.slice(), W7, H7, 'contax_t2', st, o).pixels), out = new Uint8ClampedArray(W7 * H7 * 4), m = Math.ceil(0.045 * 4500);
+  noGrain(st, () => { for (let k = 0; k < 3; k++) { const a = Math.round(k * H7 / 3), b = Math.round((k + 1) * H7 / 3), s0 = Math.max(0, a - m), s1 = Math.min(H7, b + m);
+    const r = E.develop(sc.slice(s0 * W7 * 4, s1 * W7 * 4), W7, s1 - s0, 'contax_t2', st, { ...o, oy: o.oy + s0, bandY: s0, frameH: H7, grainSeed: 4 + k }).pixels;
+    out.set(r.subarray((a - s0) * W7 * 4, (b - s0) * W7 * 4), a * W7 * 4); } });
+  let mx = 0; for (let i = 0; i < out.length; i++) mx = Math.max(mx, Math.abs(out[i] - whole[i]));
+  check(mx === 0, 'a frame developed in 3 bands (light leak and date stamp on) matches the whole-frame develop exactly', `largest difference ${mx} of 255`);
+}
+
 console.log(`\n${passes} passed, ${fails} failed, ${known} known gap${known === 1 ? '' : 's'} (preview halation is up to 10% tighter than the export). Strips: ${OUT}/{wedge,colorchecker,neon}.png`);
 console.log('Method limits: 8-bit input, so +EV is reached with evTrim; synthetic charts, not scans: this proves the engine is internally physical, not that it matches a given stock.');
 process.exit(fails ? 1 : 0);

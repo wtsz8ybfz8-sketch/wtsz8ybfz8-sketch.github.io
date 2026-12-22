@@ -175,34 +175,39 @@ function gauss(src, w, h, s) {
   }
   return out;
 }
-// filmcam.blur: big sigmas run on a decimated copy and come back with linear zoom
+// filmcam.blur: big sigmas run on a decimated copy and come back with linear zoom.
+// BLUR_DY is the first row of the band being developed (0 for a whole frame): the decimation grid is laid on the frame's
+// rows, not the band's, so a photo developed in bands by several workers gets the same blur as one developed whole.
+let BLUR_DY = 0;
+const gridStart = (f) => { const r0 = (f - (BLUR_DY % f)) % f; return r0 > 0 ? r0 - f : 0; };   // first row of the grid, <= 0
 function blur(src, w, h, s) {
   if (s < 0.3) return src;
   if (s <= 3) return gauss(src, w, h, s);
   if (s <= 6) return blurBox(src, w, h, s);
-  const f = Math.floor(s / 3), sw = Math.ceil(w / f), sh = Math.ceil(h / f);
+  const f = Math.floor(s / 3), y0 = gridStart(f), sw = Math.ceil(w / f), sh = Math.ceil((h - y0) / f);
   const small = new Float32Array(sw * sh);
-  for (let y = 0; y < sh; y++) for (let x = 0; x < sw; x++) small[y * sw + x] = src[y * f * w + x * f];
-  return zoom(gauss(small, sw, sh, s / f), sw, sh, w, h, 0, 1 / f);
+  for (let y = 0; y < sh; y++) { const yy = Math.max(0, Math.min(h - 1, y0 + y * f)); for (let x = 0; x < sw; x++) small[y * sw + x] = src[yy * w + x * f]; }
+  return zoom(gauss(small, sw, sh, s / f), sw, sh, w, h, 0, 1 / f, y0);
 }
 // 3-6 px: average f x f blocks (so fine detail can't alias), blur the small copy, zoom back. The block average
 // adds (f^2-1)/12 of variance and shifts the centre by (f-1)/2, both taken out, so the result matches gauss().
 function blurBox(src, w, h, s) {
-  const f = Math.floor(s / 1.5), sw = Math.ceil(w / f), sh = Math.ceil(h / f), small = new Float32Array(sw * sh);
+  const f = Math.floor(s / 1.5), y0 = gridStart(f), sw = Math.ceil(w / f), sh = Math.ceil((h - y0) / f), small = new Float32Array(sw * sh);
   for (let y = 0; y < sh; y++) for (let x = 0; x < sw; x++) {
     let a = 0, n = 0;
-    for (let dy = 0; dy < f; dy++) { const yy = y * f + dy; if (yy >= h) break; const o = yy * w; for (let dx = 0; dx < f; dx++) { const xx = x * f + dx; if (xx >= w) break; a += src[o + xx]; n++; } }
-    small[y * sw + x] = a / n;
+    for (let dy = 0; dy < f; dy++) { const yy = y0 + y * f + dy; if (yy < 0) continue; if (yy >= h) break; const o = yy * w; for (let dx = 0; dx < f; dx++) { const xx = x * f + dx; if (xx >= w) break; a += src[o + xx]; n++; } }
+    small[y * sw + x] = n ? a / n : 0;
   }
   const ss = Math.sqrt(Math.max(0.25, s * s - (f * f - 1) / 12)) / f;
-  return zoom(gauss(small, sw, sh, ss), sw, sh, w, h, (f - 1) / 2, 1 / f);
+  return zoom(gauss(small, sw, sh, ss), sw, sh, w, h, (f - 1) / 2, 1 / f, y0 + (f - 1) / 2);
 }
 // bilinear zoom: output pixel x reads the small image at (x - off) * k, clamped to its edges
-function zoom(b, sw, sh, w, h, off, k) {
+function zoom(b, sw, sh, w, h, off, k, offY) {
+  if (offY === undefined) offY = off;
   const out = new Float32Array(w * h), X0 = new Int32Array(w), X1 = new Int32Array(w), TX = new Float32Array(w);
   for (let x = 0; x < w; x++) { let xx = (x - off) * k; xx = xx < 0 ? 0 : xx > sw - 1 ? sw - 1 : xx; const x0 = Math.floor(xx); X0[x] = x0; X1[x] = Math.min(sw - 1, x0 + 1); TX[x] = xx - x0; }
   for (let y = 0; y < h; y++) {
-    let yy = (y - off) * k; yy = yy < 0 ? 0 : yy > sh - 1 ? sh - 1 : yy;
+    let yy = (y - offY) * k; yy = yy < 0 ? 0 : yy > sh - 1 ? sh - 1 : yy;
     const y0 = Math.floor(yy), ty = yy - y0, r0 = y0 * sw, r1 = Math.min(sh - 1, y0 + 1) * sw, o = y * w;
     for (let x = 0; x < w; x++) {
       const x0 = X0[x], x1 = X1[x], tx = TX[x];
@@ -231,7 +236,7 @@ function develop(rgba, w, h, bodyKey, stockKey, opts) {
   const W = o.W || w, H = o.H || h, ox = o.ox || 0, oy = o.oy || 0, N = w * h;
   const big = Math.max(W, H), pxum = big / (cam.frame_mm * 1000);
   // a band of a larger frame (several workers develop one photo together): FH is the frame's height, DY this band's first row in it
-  const FH = o.frameH || h, DY = o.bandY || 0;
+  const FH = o.frameH || h, DY = o.bandY || 0; BLUR_DY = DY;
   let R = new Float32Array(N), G = new Float32Array(N), B = new Float32Array(N);
   let hl = new Float32Array(N), rad = new Float32Array(N);
   const p3 = !!o.p3;
