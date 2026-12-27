@@ -195,6 +195,17 @@ console.log('\n== 5. every film develops, and the colour table matches the direc
   let mx = 0; for (let i = 0; i < out.length; i++) mx = Math.max(mx, Math.abs(out[i] - whole[i]));
   check(mx === 0, 'a frame developed in 3 bands (light leak and date stamp on) matches the whole-frame develop exactly', `largest difference ${mx} of 255`);
 }
+{ // the full-size view develops a screen-sized piece of the frame with a margin; inside the margin it must match the whole develop
+  // (grain off). The date stamp belongs to the frame's right edge, not the piece's, so a piece that stops short of the edge has none.
+  const W7 = 900, H7 = 1500, sc = chart(W7, H7, (x, y) => [(x * 7 + y * 3) % 256, (x * 3 + y * 5) % 256, (x + y) % 256]), st = 'cinestill800t';
+  const o = { seed: 4, soft: 2, scanner: 'frontier', auto: true, labEv: -0.3, leak: true, dateText: "'19  6  1", W: 2700, H: 4500, ox: 600, oy: 900 };
+  const whole = noGrain(st, () => E.develop(sc.slice(), W7, H7, 'contax_t2', st, o).pixels), m = Math.ceil(0.045 * 4500);
+  const x0 = 250, y0 = 1000, cw = 400, ch = 400, ax = x0 - m, ay = y0 - m, aw = Math.min(W7, x0 + cw + m) - ax, ah = Math.min(H7, y0 + ch + m) - ay;
+  const piece = new Uint8ClampedArray(aw * ah * 4); for (let y = 0; y < ah; y++) piece.set(sc.subarray(((ay + y) * W7 + ax) * 4, ((ay + y) * W7 + ax + aw) * 4), y * aw * 4);
+  const r = noGrain(st, () => E.develop(piece, aw, ah, 'contax_t2', st, { ...o, ox: o.ox + ax, oy: o.oy + ay, bandX: ax, frameW: W7, bandY: ay, frameH: H7 }).pixels);
+  let mx = 0, sum = 0, n = 0; for (let y = 0; y < ch; y++) for (let x = 0; x < cw; x++) for (let c = 0; c < 3; c++) { const v = Math.abs(r[((y + y0 - ay) * aw + x + x0 - ax) * 4 + c] - whole[((y + y0) * W7 + x + x0) * 4 + c]); mx = Math.max(mx, v); sum += v; n++; }
+  check(mx === 0, 'a screen-sized piece developed for the full-size view (light leak and date stamp on) matches the same spot of the whole develop exactly', `mean ${(sum / n).toFixed(3)}, largest ${mx} of 255`);
+}
 
 console.log(`\n${passes} passed, ${fails} failed, ${known} known gap${known === 1 ? '' : 's'} (preview halation is up to 10% tighter than the export). Strips: ${OUT}/{wedge,colorchecker,neon}.png`);
 console.log('Method limits: 8-bit input, so +EV is reached with evTrim; synthetic charts, not scans: this proves the engine is internally physical, not that it matches a given stock.');

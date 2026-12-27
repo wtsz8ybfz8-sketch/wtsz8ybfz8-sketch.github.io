@@ -57,6 +57,12 @@ body[data-step=edit] .edit{display:grid}
 .drop:focus-within{outline:2px solid var(--edge);outline-offset:3px}
 .drop.drag{border-color:var(--edge);background-color:#24211e}
 #pick{position:absolute;inset:0;opacity:0;width:100%;height:100%;cursor:pointer}
+@media (min-width:960px){   /* a computer: words on the left, the frame on the right, so the screen isn't half empty */
+body[data-step=start] .start{max-width:1120px;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.15fr);column-gap:64px;align-content:center;min-height:100vh;min-height:100dvh}
+.start>.brand,.start>h1,.start>p:not(.counts):not(.msg){grid-column:1}
+.start h1{font-size:64px}
+.start>.drop{grid-column:2;grid-row:1/span 4;min-height:min(72vh,600px)}
+.start>.counts,.start>.msg{grid-column:2}}
 .start .counts{margin:18px 0 0;color:var(--mute);font:500 14px 'Archivo Narrow',sans-serif}
 .start .msg{margin:14px 0 0;color:var(--ink);font-size:15px;max-width:44ch}
 .start .msg:empty{display:none}
@@ -81,6 +87,7 @@ body[data-step=edit] .edit{display:grid}
 .stage img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;display:block;-webkit-user-drag:none}   /* sized by the stage, never by the photo, so it can't spill over the tools */
 #before{opacity:0}
 .stage.hold #before{opacity:1}
+.stage #full{display:none}.stage.full #full{display:block;background:#000}.stage.full #before,.stage.full .line,.stage.full .tag{display:none}
 .stage.split #before{opacity:1;clip-path:inset(0 calc(100% - var(--x,50%)) 0 0)}
 .line{display:none;position:absolute;top:0;bottom:0;left:var(--lx,50%);width:2px;margin-left:-1px;background:var(--ink);pointer-events:none}
 .line::after{content:"";position:absolute;top:50%;left:50%;width:22px;height:22px;margin:-11px 0 0 -11px;border-radius:50%;background:var(--ink);box-shadow:0 1px 6px #000}
@@ -166,7 +173,7 @@ input[type=range]:focus-visible{outline:2px solid var(--edge);outline-offset:2px
 <section class="start">
   <p class="brand"><i></i>Film Lab</p>
   <h1>Your photos, developed on film.</h1>
-  <p>Choose a camera, load a film it takes, pick how the lab scans it. It all happens on this phone. Nothing is uploaded.</p>
+  <p>Choose a camera, load a film it takes, pick how the lab scans it. It all happens on your device. Nothing is uploaded.</p>
   <label class="drop"><input id="pick" type="file" accept="image/*" multiple>
     <b>Choose photos</b><span>One or a whole shoot</span></label>
   <p class="counts" id="counts"></p>
@@ -188,6 +195,7 @@ input[type=range]:focus-visible{outline:2px solid var(--edge);outline-offset:2px
   <figure class="stage" id="stage">
     <img id="after" alt="">
     <img id="before" alt="">
+    <img id="full" alt="">
     <span class="line"></span><span class="tag l">Original</span><span class="tag r" id="tagR"></span>
     <figcaption class="cap" id="cap">Developing…</figcaption>
   </figure>
@@ -208,7 +216,7 @@ input[type=range]:focus-visible{outline:2px solid var(--edge);outline-offset:2px
 </div>
 
 <!-- the version below is the only one: editor.js passes it on to the worker, and the worker to the engine -->
-<script src="film-engine.js?v=20261223a"></script>
-<script src="editor.js?v=20261223a"></script>
+<script src="film-engine.js?v=20261227a"></script>
+<script src="editor.js?v=20261227a"></script>
 </body>
 </html>

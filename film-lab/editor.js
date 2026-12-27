@@ -49,7 +49,7 @@ async function runBanded(lanes, fr, s, seed, trim, labEv) {
   const { w, h } = fr, m = Math.ceil(0.045 * Math.max(fr.opts.W, fr.opts.H)), out = new Uint8ClampedArray(w * h * 4), jobs = [];
   for (let k = 0; k < n; k++) {
     const a = Math.round(k * h / n), b = Math.round((k + 1) * h / n), s0 = Math.max(0, a - m), s1 = Math.min(h, b + m);
-    const band = { pixels: fr.pixels.slice(s0 * w * 4, s1 * w * 4), w, h: s1 - s0, opts: { ...fr.opts, oy: fr.opts.oy + s0, bandY: s0, frameH: h, labEv, grainSeed: seed + k * 7919 } };
+    const band = { pixels: fr.pixels.slice(s0 * w * 4, s1 * w * 4), w, h: s1 - s0, opts: { ...fr.opts, oy: fr.opts.oy + s0, bandY: (fr.opts.bandY || 0) + s0, frameH: fr.opts.frameH || h, labEv, grainSeed: seed + k * 7919 } };
     jobs.push(lanes[k].run(band, s, seed, trim).then((r) => out.set(r.pixels.subarray((a - s0) * w * 4, (b - s0) * w * 4), a * w * 4)));
   }
   try { await Promise.all(jobs); } catch (err) { lanes.forEach((l) => l.cancel()); throw err; }
@@ -439,7 +439,7 @@ async function thumbs(force) {
 let prevGen = 0, last = null, urls = [];
 async function preview() {
   if (!files.length) return;
-  const g = ++prevGen, stage = $('#stage'), s = { ...st }, i = cur; pvLanes.forEach((l) => l.cancel()); stage.classList.add('busy');
+  const g = ++prevGen, stage = $('#stage'), s = { ...st }, i = cur; pvLanes.forEach((l) => l.cancel()); stage.classList.add('busy'); fullOff();
   try {
     let labEv;   // metered once on the quick pass, so the sharp pass (and the export) print at the same brightness
     for (const edge of [480, 1200]) {
@@ -447,7 +447,7 @@ async function preview() {
       const orig = fr.pixels.slice(), r = edge === 480 ? await pvLane.run(fr, s, seedOf(i, s), trims[i]) : await runBanded(pvLanes, fr, s, seedOf(i, s), trims[i], labEv);
       if (edge === 480) labEv = r.log && r.log.labEvExact;
       if (g !== prevGen) return;
-      last = { r, orig, s, i }; await showMix(true);
+      last = { r, orig, s, i, labEv }; await showMix(true);
       if (g !== prevGen) return;
     }
     $('#cap').textContent = caption(s);
@@ -455,7 +455,7 @@ async function preview() {
     if (g === prevGen && !cancelled(err)) $('#cap').textContent = 'This photo could not be developed (' + String(err && err.message || err).replace(/\.+$/, '') + '). Tap a film to try again.';
   } finally { if (g === prevGen) stage.classList.remove('busy'); }
 }
-const caption = (s) => `${BODIES[s.body].name} · ${STOCKS[s.stock].name}${s.push ? ` · ${s.push > 0 ? 'push +' : 'pull −'}${Math.abs(s.push)}` : ''}${s.camEv ? ` · shot ${s.camEv > 0 ? '+' : '−'}${Math.abs(s.camEv)}` : ''}${s.expired ? ` · expired ${s.expired * 10} yrs` : ''}${st.strength < 100 ? ` · ${st.strength}%` : ''}`;
+const caption = (s) => `${BODIES[s.body].name} · ${STOCKS[s.stock].name}${s.push ? ` · ${s.push > 0 ? 'push +' : 'pull −'}${Math.abs(s.push)}` : ''}${s.camEv ? ` · shot ${s.camEv > 0 ? '+' : '−'}${Math.abs(s.camEv)}` : ''}${s.expired ? ` · expired ${s.expired * 10} yrs` : ''}${st.strength < 100 ? ` · ${st.strength}%` : ''}` + (seenFull() ? '' : ' · double-tap for full size');
 // draw the last develop with the current strength, and the original at the same crop and border for comparing
 let mixing = null;
 async function showMix(withBefore) {
@@ -472,7 +472,7 @@ async function showMix(withBefore) {
     } while (mixing.again);
   } finally { mixing = null; }
 }
-function load(img, url) { return new Promise((ok) => { const old = img.dataset.url; img.onload = img.onerror = () => { if (old) URL.revokeObjectURL(old); img.alt = img.id === 'after' ? 'Your photo in the chosen camera and film' : 'Original photo'; ok(); }; img.dataset.url = url; img.src = url; }); }
+function load(img, url) { return new Promise((ok) => { const old = img.dataset.url; img.onload = img.onerror = () => { if (old) URL.revokeObjectURL(old); img.alt = img.id === 'after' ? 'Your photo in the chosen camera and film' : img.id === 'full' ? 'Part of your photo at the size it saves' : 'Original photo'; ok(); }; img.dataset.url = url; img.src = url; }); }
 
 // ---- compare: hold the photo for the original, or switch on the split line and drag it
 const stage = $('#stage'); let holdT = 0;
@@ -482,6 +482,49 @@ stage.addEventListener('pointerdown', (e) => { if (stage.classList.contains('spl
 stage.addEventListener('pointermove', (e) => { if (stage.classList.contains('split') && e.buttons) splitAt(e); });
 ['pointerup', 'pointercancel', 'pointerleave'].forEach((t) => stage.addEventListener(t, () => { clearTimeout(holdT); stage.classList.remove('hold'); }));
 stage.addEventListener('contextmenu', (e) => e.preventDefault());
+// ---- full size: double-tap the photo to see that spot at the size it saves, with the grain and glow the file will have.
+// The preview is a small develop, so its grain is a scaled-down impression; this develops a screen-sized piece at export
+// scale, one image pixel to one screen pixel. Double-tap again, or tap any setting, to go back.
+let fullGen = 0, lastTap = null;
+function seenFull() { try { return !!localStorage.getItem('filmlab-full'); } catch { return true; } }
+function fullOff() { fullGen++; stage.classList.remove('full'); }
+async function fullAt(e) {
+  const im = $('#after'), nw = im.naturalWidth, nh = im.naturalHeight; if (!last || !nw) return;
+  const box = im.getBoundingClientRect(), sc = Math.min(box.width / nw, box.height / nh), left = box.left + (box.width - nw * sc) / 2, top = box.top + (box.height - nh * sc) / 2;
+  // shortcut: assumes the film sits centred inside any border, so a tap on a deep bottom border lands near the film's edge
+  const { r, s, i, labEv } = last, bx = (nw - r.w) / 2, by = (nh - r.h) / 2;
+  const fx = Math.max(0, Math.min(1, ((e.clientX - left) / sc - bx) / r.w)), fy = Math.max(0, Math.min(1, ((e.clientY - top) / sc - by) / r.h));
+  try { localStorage.setItem('filmlab-full', '1'); } catch {}
+  const g = ++fullGen; pvLanes.forEach((l) => l.cancel()); stage.classList.add('busy', 'full'); $('#cap').textContent = 'Developing this spot at full size…';
+  try {
+    const bmp = await bitmapOf(i), bw = bmp.width, bh = bmp.height;
+    const f = s.frame === 'camera' ? E.frameFor(bw, bh, BODIES[s.body].aspect) : { w: bw, h: bh, ox: 0, oy: 0 };
+    const k = Math.min(1, MAX_EDGE / Math.max(f.w, f.h)), W = Math.round(bw * k), H = Math.round(bh * k), fw = Math.round(f.w * k), fh = Math.round(f.h * k);
+    const dpr = devicePixelRatio || 1, cw = Math.min(fw, Math.round(stage.clientWidth * dpr), 1600), ch = Math.min(fh, Math.round(stage.clientHeight * dpr), 1600);
+    const x0 = Math.max(0, Math.min(fw - cw, Math.round(fx * fw - cw / 2))), y0 = Math.max(0, Math.min(fh - ch, Math.round(fy * fh - ch / 2)));
+    // develop with a margin as wide as the widest blur, so halation from just outside the crop still reaches it
+    const m = Math.ceil(0.045 * Math.max(W, H)), ax = Math.max(0, x0 - m), ay = Math.max(0, y0 - m), aw = Math.min(fw, x0 + cw + m) - ax, ah = Math.min(fh, y0 + ch + m) - ay;
+    const d = readPixels(bmp, f.ox + ax / k, f.oy + ay / k, aw / k, ah / k, aw, ah, meta[i].p3 ? 'display-p3' : 'srgb');
+    const fr = { pixels: d.data, w: aw, h: ah, opts: { W, H, ox: Math.round(f.ox * k) + ax, oy: Math.round(f.oy * k) + ay, bandX: ax, frameW: fw, bandY: ay, frameH: fh,
+      ev100: meta[i].ev100, p3: meta[i].p3, leak: s.leak === 'on', dateText: s.date === 'on' ? stamp(meta[i].taken || files[i].lastModified) : null } };
+    const orig = d.data.slice(), dv = await runBanded(pvLanes, fr, s, seedOf(i, s), trims[i], labEv);
+    if (g !== fullGen) return;
+    const px = mix(dv.pixels, orig, s.strength), c = document.createElement('canvas'); c.width = cw; c.height = ch;
+    const out = new ImageData(cw, ch); for (let y = 0; y < ch; y++) out.data.set(px.subarray(((y + y0 - ay) * aw + (x0 - ax)) * 4, ((y + y0 - ay) * aw + (x0 - ax) + cw) * 4), y * cw * 4);
+    c.getContext('2d').putImageData(out, 0, 0);
+    await load($('#full'), URL.createObjectURL(await jpeg(c, 0.92, i, false))); free(c);
+    if (g === fullGen) $('#cap').textContent = 'Full size, as it saves · double-tap to go back';
+  } catch (err) {
+    if (g === fullGen) { stage.classList.remove('full'); if (!cancelled(err)) $('#cap').textContent = 'Full size could not be shown (' + String(err && err.message || err).replace(/\.+$/, '') + ').'; }
+  } finally { if (g === fullGen) stage.classList.remove('busy'); }
+}
+stage.addEventListener('pointerup', (e) => {
+  if (stage.classList.contains('split') || e.button > 0) return;
+  const t = { at: e.timeStamp, x: e.clientX, y: e.clientY };
+  if (lastTap && t.at - lastTap.at < 320 && Math.hypot(t.x - lastTap.x, t.y - lastTap.y) < 30) { lastTap = null; if (stage.classList.contains('full')) { fullOff(); $('#cap').textContent = last ? caption(last.s) : ''; } else fullAt(e); }
+  else lastTap = t;
+});
+
 $('#split').onclick = () => { const on = !stage.classList.toggle('split') ? false : true; $('#split').setAttribute('aria-pressed', on);
   if (on) { const im = $('#after').getBoundingClientRect(); splitAt({ clientX: im.left + im.width / 2 }); } };
 window.addEventListener('keydown', (e) => {
@@ -661,3 +704,5 @@ $('#lut').onclick = () => {
   saveFiles([new File([txt], title.replace(/[^A-Za-z0-9]+/g, '_').replace(/_+$/, '') + '.cube', { type: 'text/plain' })]);
 };
 }
+// open with no signal from the home screen (sw.js keeps the app's own files; photos never leave the phone)
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});

@@ -127,12 +127,12 @@ const sstep = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a)
 function urand(seed) { let a = seed >>> 0; return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
 // date back: quartz LED imprint as a 7-segment coverage mask at the bottom right of the frame
 const SEG7 = { 0: 'abcdef', 1: 'bc', 2: 'abdeg', 3: 'abcdg', 4: 'bcfg', 5: 'acdfg', 6: 'acdefg', 7: 'abc', 8: 'abcdefg', 9: 'abcdfg' };
-function dateMask(text, w, h, big, dy, fh) {
+function dateMask(text, w, h, big, dy, fh, dx, fw) {
   const m = new Float32Array(w * h), Hd = big * 0.028, Wd = Hd * 0.56, t = Hd * 0.15, gap = Hd * 0.3;
   const rect = (a, b, c, d) => { const x0 = Math.max(0, Math.floor(a)), x1 = Math.min(w, Math.ceil(a + c)), y0 = Math.max(0, Math.floor(b)), y1 = Math.min(h, Math.ceil(b + d));
     for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) m[y * w + x] = 1; };
   let total = 0; for (const ch of text) total += ch === ' ' ? Wd * 0.55 : ch === "'" ? t * 1.6 + gap : Wd + gap;
-  let x = w - big * 0.04 - total; const y0 = (fh || h) - big * 0.035 - Hd - (dy || 0);
+  let x = (fw || w) - big * 0.04 - total - (dx || 0); const y0 = (fh || h) - big * 0.035 - Hd - (dy || 0);
   for (const ch of text) {
     if (ch === ' ') { x += Wd * 0.55; continue; }
     if (ch === "'") { rect(x, y0, t * 1.1, Hd * 0.3); x += t * 1.6 + gap; continue; }
@@ -178,28 +178,28 @@ function gauss(src, w, h, s) {
 // filmcam.blur: big sigmas run on a decimated copy and come back with linear zoom.
 // BLUR_DY is the first row of the band being developed (0 for a whole frame): the decimation grid is laid on the frame's
 // rows, not the band's, so a photo developed in bands by several workers gets the same blur as one developed whole.
-let BLUR_DY = 0;
-const gridStart = (f) => { const r0 = (f - (BLUR_DY % f)) % f; return r0 > 0 ? r0 - f : 0; };   // first row of the grid, <= 0
+let BLUR_DY = 0, BLUR_DX = 0;   // BLUR_DX: the same for columns, for a piece of the frame (the full-size view)
+const gridStart = (f, d = BLUR_DY) => { const r0 = (f - (d % f)) % f; return r0 > 0 ? r0 - f : 0; };   // first row (or column) of the grid, <= 0
 function blur(src, w, h, s) {
   if (s < 0.3) return src;
   if (s <= 3) return gauss(src, w, h, s);
   if (s <= 6) return blurBox(src, w, h, s);
-  const f = Math.floor(s / 3), y0 = gridStart(f), sw = Math.ceil(w / f), sh = Math.ceil((h - y0) / f);
+  const f = Math.floor(s / 3), y0 = gridStart(f), x0 = gridStart(f, BLUR_DX), sw = Math.ceil((w - x0) / f), sh = Math.ceil((h - y0) / f);
   const small = new Float32Array(sw * sh);
-  for (let y = 0; y < sh; y++) { const yy = Math.max(0, Math.min(h - 1, y0 + y * f)); for (let x = 0; x < sw; x++) small[y * sw + x] = src[yy * w + x * f]; }
-  return zoom(gauss(small, sw, sh, s / f), sw, sh, w, h, 0, 1 / f, y0);
+  for (let y = 0; y < sh; y++) { const yy = Math.max(0, Math.min(h - 1, y0 + y * f)); for (let x = 0; x < sw; x++) small[y * sw + x] = src[yy * w + Math.max(0, Math.min(w - 1, x0 + x * f))]; }
+  return zoom(gauss(small, sw, sh, s / f), sw, sh, w, h, x0, 1 / f, y0);
 }
 // 3-6 px: average f x f blocks (so fine detail can't alias), blur the small copy, zoom back. The block average
 // adds (f^2-1)/12 of variance and shifts the centre by (f-1)/2, both taken out, so the result matches gauss().
 function blurBox(src, w, h, s) {
-  const f = Math.floor(s / 1.5), y0 = gridStart(f), sw = Math.ceil(w / f), sh = Math.ceil((h - y0) / f), small = new Float32Array(sw * sh);
+  const f = Math.floor(s / 1.5), y0 = gridStart(f), x0 = gridStart(f, BLUR_DX), sw = Math.ceil((w - x0) / f), sh = Math.ceil((h - y0) / f), small = new Float32Array(sw * sh);
   for (let y = 0; y < sh; y++) for (let x = 0; x < sw; x++) {
     let a = 0, n = 0;
-    for (let dy = 0; dy < f; dy++) { const yy = y0 + y * f + dy; if (yy < 0) continue; if (yy >= h) break; const o = yy * w; for (let dx = 0; dx < f; dx++) { const xx = x * f + dx; if (xx >= w) break; a += src[o + xx]; n++; } }
+    for (let dy = 0; dy < f; dy++) { const yy = y0 + y * f + dy; if (yy < 0) continue; if (yy >= h) break; const o = yy * w; for (let dx = 0; dx < f; dx++) { const xx = x0 + x * f + dx; if (xx < 0) continue; if (xx >= w) break; a += src[o + xx]; n++; } }
     small[y * sw + x] = n ? a / n : 0;
   }
   const ss = Math.sqrt(Math.max(0.25, s * s - (f * f - 1) / 12)) / f;
-  return zoom(gauss(small, sw, sh, ss), sw, sh, w, h, (f - 1) / 2, 1 / f, y0 + (f - 1) / 2);
+  return zoom(gauss(small, sw, sh, ss), sw, sh, w, h, x0 + (f - 1) / 2, 1 / f, y0 + (f - 1) / 2);
 }
 // bilinear zoom: output pixel x reads the small image at (x - off) * k, clamped to its edges
 function zoom(b, sw, sh, w, h, off, k, offY) {
@@ -237,6 +237,8 @@ function develop(rgba, w, h, bodyKey, stockKey, opts) {
   const big = Math.max(W, H), pxum = big / (cam.frame_mm * 1000);
   // a band of a larger frame (several workers develop one photo together): FH is the frame's height, DY this band's first row in it
   const FH = o.frameH || h, DY = o.bandY || 0; BLUR_DY = DY;
+  // a crop of a larger frame (the full-size view): FW is the frame's width, DX the crop's first column in it
+  const FW = o.frameW || w, DX = o.bandX || 0; BLUR_DX = DX;
   let R = new Float32Array(N), G = new Float32Array(N), B = new Float32Array(N);
   let hl = new Float32Array(N), rad = new Float32Array(N);
   const p3 = !!o.p3;
@@ -330,7 +332,7 @@ function develop(rgba, w, h, bodyKey, stockKey, opts) {
     }
   }
   if (o.dateText) {
-    const dm = dateMask(o.dateText, w, h, big, DY, FH), blurred = blur(dm, w, h, Math.max(0.5, big * 0.00035)), glow = blur(dm, w, h, Math.max(1, big * 0.0025));
+    const dm = dateMask(o.dateText, w, h, big, DY, FH, DX, FW), blurred = blur(dm, w, h, Math.max(0.5, big * 0.00035)), glow = blur(dm, w, h, Math.max(1, big * 0.0025));
     // projected through the film base from the back, so it reaches the red layer first: orange-red, soft-edged, with a faint glow
     for (let i = 0; i < N; i++) { const v = 1.1 * blurred[i] + 0.3 * glow[i]; if (v > 0) { R[i] += v; G[i] += v * 0.14; B[i] += v * 0.01; } }
   }
